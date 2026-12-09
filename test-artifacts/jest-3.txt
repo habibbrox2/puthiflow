@@ -1,0 +1,20 @@
+﻿node.exe : PASS tests/main-process.test.js
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (PASS tests/main-process.test.js:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+PASS tests/renderer.test.js (5.272 s)
+PASS tests/pdf-workflow.test.js
+PASS tests/pdf-ops.test.js
+PASS tests/components.test.js
+PASS tests/preload.test.js
+PASS tests/updater.test.js
+PASS tests/main-single-instance.test.js
+
+Test Suites: 8 passed, 8 total
+Tests:       146 passed, 146 total
+Snapshots:   0 total
+Time:        12.26 s
+Ran all test suites.

@@ -1,0 +1,277 @@
+// PuthiFlow structural PDF operations.
+//
+// All functions are pure: they take PDF bytes in and return new PDF bytes out.
+// pdf.js can render and annotate, but it cannot merge documents or add raster
+// images to pages, so those operations are done with the vendored pdf-lib
+// bundle and then handed back to the viewer for rendering.
+//
+// Coordinate convention for image stamps:
+//   xRatio    0 = left edge, 1 = right edge
+//   yRatio    0 = top edge, 1 = bottom edge (screen order, like a click)
+//   widthRatio is the stamp width as a fraction of the page width
+import { PDFDocument, degrees } from "./vendor/pdf-lib/pdf-lib.esm.min.js";
+
+const MAX_PAGES = 5000;
+const MAX_STAMP_WIDTH_RATIO = 1;
+const MIN_STAMP_WIDTH_RATIO = 0.02;
+const MAX_IMPORT_IMAGES = 200;
+const A4_PORTRAIT = [595.28, 841.89];
+const IMPORT_MARGIN = 24;
+
+/** Only these two can be embedded byte-for-byte; everything else is re-encoded. */
+const NATIVE_IMAGE_MIME_RE = /^image\/(png|jpe?g)$/i;
+
+function toBytes(bytes) {
+  if (bytes instanceof Uint8Array) return bytes;
+  if (bytes instanceof ArrayBuffer) return new Uint8Array(bytes);
+  if (Array.isArray(bytes)) return new Uint8Array(bytes);
+  throw new Error("Expected PDF data as bytes.");
+}
+
+async function openPdf(bytes, options = {}) {
+  const doc = await PDFDocument.load(toBytes(bytes), {
+    updateMetadata: false,
+    ignoreEncryption: false,
+    ...options,
+  });
+  if (doc.getPageCount() > MAX_PAGES) {
+    throw new Error(`This document has too many pages (limit ${MAX_PAGES}).`);
+  }
+  return doc;
+}
+
+function assertPageIndex(doc, index) {
+  const count = doc.getPageCount();
+  if (!Number.isInteger(index) || index < 0 || index >= count) {
+    throw new Error(`Page ${index + 1} does not exist.`);
+  }
+}
+
+function clamp(value, min, max) {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(Math.max(value, min), max);
+}
+
+function describeError(err) {
+  const message = err && err.message ? err.message : String(err);
+  if (/encrypt/i.test(message)) {
+    return new Error("This PDF is password protected, so it cannot be edited.");
+  }
+  return new Error(message);
+}
+
+/** Number of pages in a PDF, without keeping it loaded. */
+export async function getPageCount(bytes) {
+  try {
+    const doc = await openPdf(bytes);
+    return doc.getPageCount();
+  } catch (err) {
+    throw describeError(err);
+  }
+}
+
+/**
+ * Appends every page of each extra PDF to the base document.
+ * The base document keeps its metadata, outline and form fields.
+ */
+export async function mergePdfs(baseBytes, extraBytesList) {
+  if (!Array.isArray(extraBytesList) || extraBytesList.length === 0) {
+    throw new Error("Select at least one PDF to combine.");
+  }
+  try {
+    const target = await openPdf(baseBytes);
+    for (const extra of extraBytesList) {
+      const source = await openPdf(extra, { ignoreEncryption: true });
+      const copied = await target.copyPages(source, source.getPageIndices());
+      for (const page of copied) target.addPage(page);
+      if (target.getPageCount() > MAX_PAGES) {
+        throw new Error(`The combined document would exceed ${MAX_PAGES} pages.`);
+      }
+    }
+    return await target.save();
+  } catch (err) {
+    throw describeError(err);
+  }
+}
+
+/**
+ * Inserts every page of `insertBytes` at `index` (0-based insertion point).
+ * index = 0 inserts before the first page; index = pageCount appends.
+ */
+export async function insertPdfPages(baseBytes, insertBytes, index) {
+  try {
+    const target = await openPdf(baseBytes);
+    const source = await openPdf(insertBytes, { ignoreEncryption: true });
+    const position = clamp(Math.trunc(index), 0, target.getPageCount());
+    const copied = await target.copyPages(source, source.getPageIndices());
+    copied.forEach((page, offset) => target.insertPage(position + offset, page));
+    return await target.save();
+  } catch (err) {
+    throw describeError(err);
+  }
+}
+
+/** Deletes the page at `index` (0-based). Refuses to delete the only page. */
+export async function deletePage(baseBytes, index) {
+  try {
+    const doc = await openPdf(baseBytes);
+    if (doc.getPageCount() <= 1) {
+      throw new Error("A PDF must keep at least one page.");
+    }
+    assertPageIndex(doc, index);
+    doc.removePage(index);
+    return await doc.save();
+  } catch (err) {
+    throw describeError(err);
+  }
+}
+
+/** Replaces the page at `index` with the first page of another PDF. */
+export async function replacePage(baseBytes, index, replacementBytes) {
+  try {
+    const doc = await openPdf(baseBytes);
+    assertPageIndex(doc, index);
+    const source = await openPdf(replacementBytes, { ignoreEncryption: true });
+    const [page] = await doc.copyPages(source, [0]);
+    doc.removePage(index);
+    doc.insertPage(index, page);
+    return await doc.save();
+  } catch (err) {
+    throw describeError(err);
+  }
+}
+
+/** Rotates one page by +90 / -90 / 180 degrees. */
+export async function rotatePage(baseBytes, index, delta) {
+  try {
+    const doc = await openPdf(baseBytes);
+    assertPageIndex(doc, index);
+    const page = doc.getPage(index);
+    const current = page.getRotation().angle || 0;
+    page.setRotation(degrees((current + Number(delta || 0) + 360) % 360));
+    return await doc.save();
+  } catch (err) {
+    throw describeError(err);
+  }
+}
+
+/**
+ * Draws a raster image (PNG or JPEG bytes) onto one page.
+ * Returns new PDF bytes; the page count never changes.
+ */
+export async function addImageStamp({
+  baseBytes,
+  pageIndex,
+  imageBytes,
+  mimeType = "image/png",
+  xRatio = 0.5,
+  yRatio = 0.5,
+  widthRatio = 0.3,
+  opacity = 1,
+}) {
+  try {
+    const doc = await openPdf(baseBytes);
+    assertPageIndex(doc, pageIndex);
+    const page = doc.getPage(pageIndex);
+    const { width, height } = page.getSize();
+
+    const bytes = toBytes(imageBytes);
+    if (bytes.byteLength === 0) throw new Error("The image is empty.");
+
+    const isJpeg = /jpe?g/i.test(String(mimeType));
+    const image = isJpeg
+      ? await doc.embedJpg(bytes)
+      : await doc.embedPng(bytes);
+
+    const fraction = clamp(
+      Number(widthRatio),
+      MIN_STAMP_WIDTH_RATIO,
+      MAX_STAMP_WIDTH_RATIO
+    );
+    const drawWidth = width * fraction;
+    const naturalRatio = image.height / image.width || 1;
+    const drawHeight = Math.min(drawWidth * naturalRatio, height);
+
+    const centerX = width * clamp(Number(xRatio), 0, 1);
+    const centerY = height * (1 - clamp(Number(yRatio), 0, 1));
+    const x = clamp(centerX - drawWidth / 2, 0, Math.max(0, width - drawWidth));
+    const y = clamp(centerY - drawHeight / 2, 0, Math.max(0, height - drawHeight));
+
+    page.drawImage(image, {
+      x,
+      y,
+      width: drawWidth,
+      height: drawHeight,
+      opacity: clamp(Number(opacity), 0.05, 1),
+    });
+
+    return await doc.save();
+  } catch (err) {
+    throw describeError(err);
+  }
+}
+
+/**
+ * Builds a new PDF from raster images: one A4 page per image, image centred and
+ * scaled to fit with a small margin. Landscape images get a landscape page.
+ *
+ * Only PNG and JPEG bytes can be embedded directly. Every other container
+ * (WebP, GIF, BMP, AVIF, SVG…) is decoded by the renderer and handed in as PNG,
+ * so this function stays deterministic and dependency free.
+ *
+ * @param {Array<{bytes: Uint8Array|ArrayBuffer, mimeType?: string}>} images
+ * @returns {Promise<Uint8Array>}
+ */
+export async function imagesToPdf(images) {
+  if (!Array.isArray(images) || images.length === 0) {
+    throw new Error("Select at least one image to convert.");
+  }
+  if (images.length > MAX_IMPORT_IMAGES) {
+    throw new Error(`Select at most ${MAX_IMPORT_IMAGES} images at once.`);
+  }
+  try {
+    const doc = await PDFDocument.create();
+
+    for (const entry of images) {
+      const bytes = toBytes(entry && entry.bytes);
+      if (bytes.byteLength === 0) throw new Error("One of the images is empty.");
+      const mimeType = String((entry && entry.mimeType) || "image/png");
+      if (!NATIVE_IMAGE_MIME_RE.test(mimeType)) {
+        throw new Error("This image format must be converted to PNG or JPEG first.");
+      }
+
+      const image = /jpe?g/i.test(mimeType)
+        ? await doc.embedJpg(bytes)
+        : await doc.embedPng(bytes);
+
+      const landscape = image.width > image.height;
+      const pageWidth = landscape ? A4_PORTRAIT[1] : A4_PORTRAIT[0];
+      const pageHeight = landscape ? A4_PORTRAIT[0] : A4_PORTRAIT[1];
+      const page = doc.addPage([pageWidth, pageHeight]);
+
+      const usableWidth = Math.max(pageWidth - IMPORT_MARGIN * 2, 1);
+      const usableHeight = Math.max(pageHeight - IMPORT_MARGIN * 2, 1);
+      const scale = Math.min(usableWidth / image.width, usableHeight / image.height);
+      const drawWidth = image.width * scale;
+      const drawHeight = image.height * scale;
+
+      page.drawImage(image, {
+        x: (pageWidth - drawWidth) / 2,
+        y: (pageHeight - drawHeight) / 2,
+        width: drawWidth,
+        height: drawHeight,
+      });
+    }
+
+    return await doc.save();
+  } catch (err) {
+    throw describeError(err);
+  }
+}
+
+export const PDF_OPERATION_LIMITS = {
+  MAX_PAGES,
+  MAX_IMPORT_IMAGES,
+  MIN_STAMP_WIDTH_RATIO,
+  MAX_STAMP_WIDTH_RATIO,
+};

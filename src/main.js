@@ -1,15 +1,382 @@
 ﻿const { app, BrowserWindow, ipcMain, dialog, shell } = require("electron");
 const path = require("path");
 const fs = require("fs");
+const { execFileSync } = require("child_process");
+const { areUpdatesDisabled, createUpdater } = require("./updater");
+const {
+  SHELL_VERBS,
+  buildPlan,
+  applyPlan,
+  removePlan,
+  planMatches,
+  isSupported: isShellSupported,
+} = require("./shell-integration");
+
+const APP_ID = "com.puthiflow.app";
+const MAX_PDF_BYTES = 512 * 1024 * 1024; // 512 MB guard against runaway reads
+const MAX_IMAGE_BYTES = 64 * 1024 * 1024; // 64 MB per exported/stamped image
+const MAX_EXPORT_PAGES = 500; // guard for "export every page as PNG"
+const ALLOWED_DIALOG_PROPERTIES = new Set([
+  "openFile",
+  "multiSelections",
+  "openDirectory",
+  "createDirectory",
+]);
+// The formats people actually receive: phone photos (JPG/PNG), WhatsApp/Imo
+// images and stickers (WebP), plus GIF/BMP/AVIF forwards.
+const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "jfif", "webp", "gif", "bmp", "avif"];
+const IMAGE_EXTENSION_SET = new Set(IMAGE_EXTENSIONS);
+const PRELOAD_FILE = path.join(__dirname, "preload.js");
+const INDEX_FILE = path.join(__dirname, "index.html");
+const SAMPLE_PDF_CANDIDATES = [
+  path.join(__dirname, "..", "assets", "sample", "sample.pdf"),
+  path.join(__dirname, "..", "test.pdf"),
+];
 
 let mainWindow = null;
-let pendingFilePath = null;
+/** Files handed over by Windows (Explorer verbs, "Open with", a second launch). */
+let pendingLaunch = null;
+let launchTimer = null;
+/** The renderer pulls the pending launch on startup, which doubles as a ready signal. */
+let rendererReady = false;
+const LAUNCH_BATCH_MS = 350;
+
+function loadAutoUpdater() {
+  try {
+    // electron-updater is only meaningful in an installed build; requiring it
+    // lazily keeps development runs and tests independent of it.
+    return require("electron-updater").autoUpdater;
+  } catch (err) {
+    console.warn("Auto updater is unavailable:", err && err.message);
+    return null;
+  }
+}
+
+const updatesDisabledByFlag = areUpdatesDisabled(process.argv);
+const updater = createUpdater({
+  app,
+  autoUpdater:
+    app.isPackaged && !updatesDisabledByFlag ? loadAutoUpdater() : null,
+  ipcMain,
+  getWindow: () => mainWindow,
+  isPackaged: Boolean(app.isPackaged) && !updatesDisabledByFlag,
+  autoCheck: true,
+});
 
 function getIconPath() {
   const ico = path.join(__dirname, "..", "assets", "brand", "puthiflow.ico");
   const svg = path.join(__dirname, "..", "assets", "brand", "puthiflow-mark.svg");
   if (fs.existsSync(ico)) return ico;
   return svg;
+}
+
+function isPdfPath(filePath) {
+  return typeof filePath === "string" && /\.pdf$/i.test(filePath.trim());
+}
+
+/**
+ * Validates and resolves a user/OS supplied path before any disk read.
+ * Throws a user-readable error for every rejection branch.
+ */
+function resolvePdfPath(filePath) {
+  if (typeof filePath !== "string" || filePath.trim() === "") {
+    throw new Error("Invalid file path.");
+  }
+  if (!isPdfPath(filePath)) {
+    throw new Error("Only .pdf files can be opened.");
+  }
+  const resolved = path.resolve(filePath.trim());
+  let stat;
+  try {
+    stat = fs.statSync(resolved);
+  } catch (_) {
+    throw new Error("File not found.");
+  }
+  if (!stat.isFile()) throw new Error("Path is not a file.");
+  if (stat.size === 0) throw new Error("File is empty.");
+  if (stat.size > MAX_PDF_BYTES) throw new Error("File is too large to open.");
+  return resolved;
+}
+
+function readPdfFile(filePath) {
+  const resolved = resolvePdfPath(filePath);
+  const data = fs.readFileSync(resolved);
+  return {
+    buffer: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+    name: path.basename(resolved),
+    path: resolved,
+    size: data.byteLength,
+  };
+}
+
+function isImagePath(filePath) {
+  if (typeof filePath !== "string") return false;
+  const extension = path.extname(filePath.trim()).replace(/^\./, "").toLowerCase();
+  return IMAGE_EXTENSION_SET.has(extension);
+}
+
+/**
+ * Same contract as resolvePdfPath, but for the image formats the app accepts.
+ * Images are only ever read and decoded; nothing is executed or written back.
+ */
+function resolveImagePath(filePath) {
+  if (typeof filePath !== "string" || filePath.trim() === "") {
+    throw new Error("Invalid image path.");
+  }
+  if (!isImagePath(filePath)) {
+    throw new Error("Only PNG, JPEG, WebP, GIF, BMP or AVIF images can be opened.");
+  }
+  const resolved = path.resolve(filePath.trim());
+  let stat;
+  try {
+    stat = fs.statSync(resolved);
+  } catch (_) {
+    throw new Error("Image not found.");
+  }
+  if (!stat.isFile()) throw new Error("Path is not a file.");
+  if (stat.size === 0) throw new Error("Image file is empty.");
+  if (stat.size > MAX_IMAGE_BYTES) throw new Error("Image is too large to open.");
+  return resolved;
+}
+
+function readImageFile(filePath) {
+  const resolved = resolveImagePath(filePath);
+  const data = fs.readFileSync(resolved);
+  return {
+    buffer: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+    name: path.basename(resolved),
+    path: resolved,
+    size: data.byteLength,
+  };
+}
+
+function getSamplePdfPath() {
+  for (const candidate of SAMPLE_PDF_CANDIDATES) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+const LAUNCH_MODES = new Map([
+  ["--open", "open"],
+  ["--convert-images", "convert"],
+  ["--combine-pdf", "combine"],
+]);
+
+/**
+ * Reads the files and the requested action out of a command line.
+ *
+ * Explorer passes every selected file as its own argument, so this returns a
+ * list rather than a single path.
+ */
+function parseLaunchArgs(argv) {
+  const files = [];
+  let mode = "open";
+  if (!argv || argv.length < 2) return { files, mode };
+
+  for (let i = 1; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (!arg) continue;
+    if (arg.startsWith("-")) {
+      const requested = LAUNCH_MODES.get(arg);
+      if (requested && requested !== "open") mode = requested;
+      continue;
+    }
+    // Images are accepted too: the renderer converts them into a PDF.
+    if (!isPdfPath(arg) && !isImagePath(arg)) continue;
+    try {
+      if (!fs.existsSync(arg)) continue;
+      const resolved = path.resolve(arg);
+      if (!files.includes(resolved)) files.push(resolved);
+    } catch (_) {
+      /* unreadable path: ignore this argument */
+    }
+  }
+  return { files, mode };
+}
+
+function getPdfFromArgs(argv) {
+  const { files } = parseLaunchArgs(argv);
+  return files.length ? files[0] : null;
+}
+
+function focusMainWindow() {
+  if (!mainWindow) return;
+  if (typeof mainWindow.isMinimized === "function" && mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  mainWindow.focus();
+}
+
+function mergeLaunch(current, incoming) {
+  const files = Array.from(
+    new Set([...(current ? current.files : []), ...incoming.files])
+  );
+  const mode =
+    incoming.mode && incoming.mode !== "open"
+      ? incoming.mode
+      : (current && current.mode) || incoming.mode || "open";
+  return { files, mode };
+}
+
+/**
+ * Explorer may start one process per selected file (the "Document" selection
+ * model). Waiting a moment folds those into a single batch, so selecting 10
+ * photos still produces one PDF instead of ten documents.
+ */
+function queueLaunch(launch) {
+  if (!launch || !Array.isArray(launch.files) || !launch.files.length) return;
+  pendingLaunch = mergeLaunch(pendingLaunch, launch);
+  if (launchTimer) clearTimeout(launchTimer);
+  launchTimer = setTimeout(() => {
+    launchTimer = null;
+    flushLaunch();
+  }, LAUNCH_BATCH_MS);
+  if (typeof launchTimer.unref === "function") launchTimer.unref();
+}
+
+function flushLaunch() {
+  const launch = pendingLaunch;
+  pendingLaunch = null;
+  if (!launch || !launch.files.length) return;
+
+  const windowAlive =
+    mainWindow &&
+    !(typeof mainWindow.isDestroyed === "function" && mainWindow.isDestroyed());
+  if (windowAlive && rendererReady) {
+    focusMainWindow();
+    mainWindow.webContents.send("puthiflow:open-files", launch);
+    return;
+  }
+  // The renderer is not listening yet; it pulls this once it starts.
+  pendingLaunch = launch;
+  if (!mainWindow) createWindow();
+}
+
+/* ------------------------------------------------------------------ */
+/* Windows Explorer integration                                        */
+/* ------------------------------------------------------------------ */
+
+function currentShellPlan() {
+  return buildPlan({
+    exePath: process.execPath,
+    appPath: typeof app.getAppPath === "function" ? app.getAppPath() : __dirname,
+    packaged: Boolean(app.isPackaged),
+    extensions: IMAGE_EXTENSIONS,
+  });
+}
+
+function shellMatches(plan) {
+  try {
+    return planMatches(plan, { execFileSync });
+  } catch (_) {
+    return false;
+  }
+}
+
+function shellStatus() {
+  if (!isShellSupported()) return { supported: false, enabled: false };
+  return { supported: true, enabled: shellMatches(currentShellPlan()) };
+}
+
+function setShellIntegration(enabled) {
+  if (!isShellSupported()) return { supported: false, enabled: false };
+  const plan = currentShellPlan();
+  try {
+    if (enabled) applyPlan(plan, { execFileSync });
+    else removePlan(plan, { execFileSync });
+  } catch (err) {
+    return {
+      supported: true,
+      enabled: shellMatches(plan),
+      error: err && err.message ? err.message : String(err),
+    };
+  }
+  return { supported: true, enabled: shellMatches(plan) };
+}
+
+/**
+ * Installed builds register themselves on first launch, so the right-click menu
+ * works without an installer step. Development runs only do it when asked.
+ * `--unregister-shell` removes every verb again (used by uninstallers).
+ * Returns true when the app should quit without opening a window.
+ */
+function initShellIntegration(argv) {
+  if (!isShellSupported()) return false;
+  const args = Array.isArray(argv) ? argv : [];
+
+  if (args.includes("--unregister-shell")) {
+    setShellIntegration(false);
+    return true;
+  }
+  if (args.includes("--register-shell") || app.isPackaged) {
+    if (!shellStatus().enabled) setShellIntegration(true);
+  }
+  return false;
+}
+
+/** Only the dialog options the app actually uses survive. */
+function sanitizeDialogOptions(options) {
+  const sanitized = {
+    properties: ["openFile"],
+    filters: [{ name: "PDF Files", extensions: ["pdf"] }],
+  };
+  if (!options || typeof options !== "object") return sanitized;
+
+  if (Array.isArray(options.properties)) {
+    const allowed = options.properties.filter((p) => ALLOWED_DIALOG_PROPERTIES.has(p));
+    if (allowed.length) sanitized.properties = [...new Set(allowed)];
+  }
+  if (sanitized.properties.includes("openDirectory")) {
+    // A folder picker does not accept file filters.
+    delete sanitized.filters;
+  }
+  if (Array.isArray(options.filters)) {
+    const filters = options.filters
+      .filter(
+        (f) =>
+          f &&
+          typeof f.name === "string" &&
+          Array.isArray(f.extensions) &&
+          f.extensions.every((e) => typeof e === "string" && /^[a-z0-9]+$/i.test(e))
+      )
+      .map((f) => ({ name: f.name.slice(0, 64), extensions: f.extensions.slice(0, 20) }));
+    if (filters.length && sanitized.filters) sanitized.filters = filters;
+  }
+  return sanitized;
+}
+
+/** Turns a user-facing name into a safe, single-segment PNG file name. */
+function normalizePngName(name, fallback = "page.png") {
+  const raw = typeof name === "string" && name.trim() ? name : fallback;
+  const base = [...path.basename(raw)]
+    .filter((character) => character.codePointAt(0) >= 32)
+    .join("")
+    .replace(/[<>:"/\\|?*]/g, "-")
+    .trim();
+  const withExt = /\.png$/i.test(base) ? base : `${base || "page"}.png`;
+  return withExt.slice(-120);
+}
+
+function isValidImageBytes(bytes) {
+  if (!isValidPdfBytes(bytes)) return false;
+  const length =
+    bytes instanceof Uint8Array || bytes instanceof ArrayBuffer
+      ? bytes.byteLength
+      : bytes.length;
+  return length <= MAX_IMAGE_BYTES;
+}
+
+function toBuffer(bytes) {
+  if (bytes instanceof ArrayBuffer) return Buffer.from(new Uint8Array(bytes));
+  return Buffer.from(bytes);
+}
+
+function isValidPdfBytes(bytes) {
+  if (bytes instanceof Uint8Array) return bytes.byteLength > 0;
+  if (bytes instanceof ArrayBuffer) return bytes.byteLength > 0;
+  if (Array.isArray(bytes)) return bytes.length > 0;
+  return false;
 }
 
 function createWindow() {
@@ -24,86 +391,158 @@ function createWindow() {
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
+      preload: PRELOAD_FILE,
       contextIsolation: true,
       nodeIntegration: false,
+      nodeIntegrationInWorker: false,
+      sandbox: true,
+      webSecurity: true,
+      spellcheck: false,
     },
   });
 
   mainWindow.once("ready-to-show", () => {
+    if (!mainWindow) return;
     mainWindow.show();
-    if (pendingFilePath) {
-      mainWindow.webContents.send("puthiflow:open-pdf-file", pendingFilePath);
-      pendingFilePath = null;
-    }
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
 
-  mainWindow.loadFile(path.join(__dirname, "index.html"));
+  // The renderer must never navigate away from the packaged UI.
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (!url.startsWith("file://")) {
+      event.preventDefault();
+      if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    }
+  });
+
+  mainWindow.loadFile(INDEX_FILE);
 
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
-}
 
-function getPdfFromArgs(argv) {
-  if (!argv || argv.length < 2) return null;
-  for (let i = 1; i < argv.length; i++) {
-    const arg = argv[i];
-    if (!arg || arg.startsWith("-")) continue;
-    const lower = arg.toLowerCase();
-    if (lower.endsWith(".pdf")) {
-      try {
-        if (fs.existsSync(arg)) return path.resolve(arg);
-      } catch (_) {
-        return arg;
-      }
-    }
-  }
-  return null;
+  return mainWindow;
 }
 
 ipcMain.handle("puthiflow:open-file-dialog", async (event, options) => {
-  const dialogOptions = Object.assign(
-    {
-      properties: ["openFile"],
-      filters: [{ name: "PDF Files", extensions: ["pdf"] }],
-    },
-    options || {}
+  const result = await dialog.showOpenDialog(
+    mainWindow || undefined,
+    sanitizeDialogOptions(options)
   );
-  const result = await dialog.showOpenDialog(mainWindow || undefined, dialogOptions);
   return result;
 });
 
 ipcMain.handle("puthiflow:read-file-buffer", async (event, filePath) => {
-  if (typeof filePath !== "string" || !filePath.toLowerCase().endsWith(".pdf")) {
-    throw new Error("Invalid PDF path");
-  }
-  const resolved = path.resolve(filePath);
-  const data = fs.readFileSync(resolved);
-  return { buffer: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), name: path.basename(resolved), path: resolved };
+  return readPdfFile(filePath);
+});
+
+ipcMain.handle("puthiflow:read-image-buffer", async (event, filePath) => {
+  return readImageFile(filePath);
 });
 
 ipcMain.handle("puthiflow:save-pdf", async (event, payload) => {
   const { defaultPath, bytes } = payload || {};
-  if (!bytes) throw new Error("No PDF data");
+  if (!isValidPdfBytes(bytes)) throw new Error("No valid PDF data supplied.");
   const result = await dialog.showSaveDialog(mainWindow || undefined, {
     title: "Save PDF",
-    defaultPath: defaultPath || "document.pdf",
-    filters: [{ name: "PDF Files", extensions: ["pdf"] }]
+    defaultPath: typeof defaultPath === "string" && defaultPath ? defaultPath : "document.pdf",
+    filters: [{ name: "PDF Files", extensions: ["pdf"] }],
   });
   if (result.canceled || !result.filePath) return { canceled: true };
+  const target = /\.pdf$/i.test(result.filePath) ? result.filePath : `${result.filePath}.pdf`;
   const buf = Buffer.from(bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes);
-  fs.writeFileSync(result.filePath, buf);
-  return { canceled: false, filePath: result.filePath };
+  fs.writeFileSync(target, buf);
+  return { canceled: false, filePath: target };
+});
+
+// The renderer pulls the OS-supplied launch once its listeners exist, which
+// removes the ready-to-show / module-load race that silently dropped the file.
+ipcMain.handle("puthiflow:get-pending-file", async () => {
+  rendererReady = true;
+  const launch = pendingLaunch;
+  pendingLaunch = null;
+  return launch;
+});
+
+ipcMain.handle("puthiflow:shell-status", async () => shellStatus());
+
+ipcMain.handle("puthiflow:shell-set", async (event, enabled) => {
+  if (typeof enabled !== "boolean") {
+    throw new Error("Invalid shell integration request.");
+  }
+  return setShellIntegration(enabled);
+});
+
+ipcMain.handle("puthiflow:choose-directory", async () => {
+  const result = await dialog.showOpenDialog(mainWindow || undefined, {
+    title: "Choose a folder for the images",
+    properties: ["openDirectory", "createDirectory"],
+  });
+  if (result.canceled || !result.filePaths || !result.filePaths[0]) {
+    return { canceled: true, folder: null };
+  }
+  return { canceled: false, folder: result.filePaths[0] };
+});
+
+ipcMain.handle("puthiflow:save-image", async (event, payload) => {
+  const { defaultPath, bytes } = payload || {};
+  if (!isValidImageBytes(bytes)) throw new Error("No valid image data supplied.");
+  const result = await dialog.showSaveDialog(mainWindow || undefined, {
+    title: "Export page as PNG",
+    defaultPath: normalizePngName(defaultPath),
+    filters: [{ name: "PNG Image", extensions: ["png"] }],
+  });
+  if (result.canceled || !result.filePath) return { canceled: true };
+  const target = /\.png$/i.test(result.filePath)
+    ? result.filePath
+    : `${result.filePath}.png`;
+  fs.writeFileSync(target, toBuffer(bytes));
+  return { canceled: false, filePath: target };
+});
+
+ipcMain.handle("puthiflow:save-images", async (event, payload) => {
+  const { folder, images } = payload || {};
+  if (typeof folder !== "string" || !path.isAbsolute(folder)) {
+    throw new Error("Invalid destination folder.");
+  }
+  let stat;
+  try {
+    stat = fs.statSync(folder);
+  } catch (_) {
+    throw new Error("Destination folder does not exist.");
+  }
+  if (!stat.isDirectory()) throw new Error("Destination is not a folder.");
+  if (!Array.isArray(images) || images.length === 0) {
+    throw new Error("No images to export.");
+  }
+  if (images.length > MAX_EXPORT_PAGES) {
+    throw new Error(`Too many pages to export at once (limit ${MAX_EXPORT_PAGES}).`);
+  }
+
+  const written = [];
+  for (const image of images) {
+    if (!image || !isValidImageBytes(image.bytes)) {
+      throw new Error("Invalid image data in export batch.");
+    }
+    const target = path.join(folder, normalizePngName(image.name));
+    fs.writeFileSync(target, toBuffer(image.bytes));
+    written.push(target);
+  }
+  return { canceled: false, folder, files: written };
+});
+
+ipcMain.handle("puthiflow:get-sample-pdf", async () => {
+  const samplePath = getSamplePdfPath();
+  if (!samplePath) throw new Error("Sample PDF is not available.");
+  return readPdfFile(samplePath);
 });
 
 if (process.platform === "win32") {
-  app.setAppUserModelId("com.puthiflow.app");
+  app.setAppUserModelId(APP_ID);
 }
 
 const gotTheLock = app.requestSingleInstanceLock();
@@ -112,21 +551,25 @@ if (!gotTheLock) {
   app.quit();
 } else {
   app.on("second-instance", (event, commandLine) => {
-    const pdfPath = getPdfFromArgs(commandLine);
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-      if (pdfPath) {
-        mainWindow.webContents.send("puthiflow:open-pdf-file", pdfPath);
-      }
-    } else {
-      pendingFilePath = pdfPath;
+    const launch = parseLaunchArgs(commandLine);
+    focusMainWindow();
+    if (launch.files.length) {
+      queueLaunch(launch);
+    } else if (!mainWindow) {
+      createWindow();
     }
   });
 
   app.whenReady().then(() => {
-    pendingFilePath = getPdfFromArgs(process.argv);
+    if (initShellIntegration(process.argv)) {
+      app.quit();
+      return;
+    }
+
+    const launch = parseLaunchArgs(process.argv);
+    if (launch.files.length) pendingLaunch = launch;
     createWindow();
+    updater.scheduleAutoCheck();
 
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -134,6 +577,37 @@ if (!gotTheLock) {
   });
 }
 
+app.on("before-quit", () => {
+  updater.dispose();
+});
+
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
+
+module.exports = {
+  APP_ID,
+  IMAGE_EXTENSIONS,
+  MAX_EXPORT_PAGES,
+  MAX_IMAGE_BYTES,
+  MAX_PDF_BYTES,
+  createWindow,
+  getIconPath,
+  getPdfFromArgs,
+  getSamplePdfPath,
+  initShellIntegration,
+  isImagePath,
+  isPdfPath,
+  isValidImageBytes,
+  isValidPdfBytes,
+  normalizePngName,
+  parseLaunchArgs,
+  readImageFile,
+  readPdfFile,
+  resolveImagePath,
+  resolvePdfPath,
+  sanitizeDialogOptions,
+  setShellIntegration,
+  shellStatus,
+  SHELL_VERBS,
+};

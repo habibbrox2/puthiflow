@@ -1,0 +1,475 @@
+﻿node.exe : FAIL tests/renderer.test.js
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (FAIL tests/renderer.test.js:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  ΓùÅ startup ΓÇ║ subscribes to OS-open events exactly once
+
+    expect(jest.fn()).toHaveBeenCalledTimes(expected)
+
+    Expected number of calls: 1
+    Received number of calls: 0
+
+    [0m [90m 315 |[39m
+     [90m 316 |[39m   test([32m"subscribes to OS-open events exactly once"[39m[33m,[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 317 |[39m     
+expect(mockState[33m.[39mapi[33m.[39monOpenPdfFile)[33m.[39mtoHaveBeenCalledTimes([35m1[39m)[33m;[39m
+     [90m     |[39m                                         [31m[1m^[22m[39m
+     [90m 318 |[39m     expect([36mtypeof[39m 
+mockState[33m.[39mopenFileCallback)[33m.[39mtoBe([32m"function"[39m)[33m;[39m
+     [90m 319 |[39m   })[33m;[39m
+     [90m 320 |[39m[0m
+
+      at Object.toHaveBeenCalledTimes (tests/renderer.test.js:317:41)
+
+  ΓùÅ document lifecycle ΓÇ║ opening a PDF through the OS path renders and enables controls
+
+    TypeError: mockState.openFileCallback is not a function
+
+    [0m [90m 327 |[39m   test([32m"opening a PDF through the OS path renders and enables controls"[39m[33m,[39m 
+[36masync[39m () [33m=>[39m {
+     [90m 328 |[39m     mockState[33m.[39mnextDoc [33m=[39m makeDoc([35m2[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 329 |[39m     
+mockState[33m.[39mopenFileCallback([32m"C:\\docs\\a.pdf"[39m)[33m;[39m
+     [90m     |[39m               [31m[1m^[22m[39m
+     [90m 330 |[39m     [36mawait[39m flush()[33m;[39m
+     [90m 331 |[39m
+     [90m 332 |[39m     
+expect($([32m"page-total"[39m)[33m.[39mtextContent)[33m.[39mtoBe([32m"2"[39m)[33m;[39m[0m
+
+      at Object.openFileCallback (tests/renderer.test.js:329:15)
+
+  ΓùÅ document lifecycle ΓÇ║ next/prev navigate and respect boundaries
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: "2"
+    Received: "0"
+
+    [0m [90m 341 |[39m   test([32m"next/prev navigate and respect boundaries"[39m[33m,[39m () [33m=>[39m {
+     [90m 342 |[39m     click([32m"btn-next"[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 343 |[39m     
+expect($([32m"page-current"[39m)[33m.[39mtextContent)[33m.[39mtoBe([32m"2"[39m)[33m;[39m
+     [90m     |[39m                                           [31m[1m^[22m[39m
+     [90m 344 |[39m     expect($([32m"btn-next"[39m)[33m.[39mdisabled)[33m.[39mtoBe([36mtrue[39m)[33m;[39m
+     [90m 345 |[39m
+     [90m 346 |[39m     click([32m"btn-next"[39m)[33m;[39m[0m
+
+      at Object.toBe (tests/renderer.test.js:343:43)
+
+  ΓùÅ document lifecycle ΓÇ║ direct page navigation clamps out-of-range input
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: "2"
+    Received: "0"
+
+    [0m [90m 360 |[39m     input[33m.[39mvalue [33m=[39m [32m"2"[39m[33m;[39m
+     [90m 361 |[39m     input[33m.[39mdispatchEvent([36mnew[39m 
+window[33m.[39m[33mEvent[39m([32m"change"[39m[33m,[39m { bubbles[33m:[39m [36mtrue[39m }))[33m;[39m
+    [31m[1m>[22m[39m[90m 362 |[39m     
+expect($([32m"page-current"[39m)[33m.[39mtextContent)[33m.[39mtoBe([32m"2"[39m)[33m;[39m
+     [90m     |[39m                                           [31m[1m^[22m[39m
+     [90m 363 |[39m
+     [90m 364 |[39m     input[33m.[39mvalue [33m=[39m [32m"99"[39m[33m;[39m
+     [90m 365 |[39m     input[33m.[39mdispatchEvent([36mnew[39m 
+window[33m.[39m[33mEvent[39m([32m"change"[39m[33m,[39m { bubbles[33m:[39m [36mtrue[39m }))[33m;[39m[0m
+
+      at Object.toBe (tests/renderer.test.js:362:43)
+
+  ΓùÅ document lifecycle ΓÇ║ zoom in, zoom out and fit width update scale
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: "110%"
+    Received: "100%"
+
+    [0m [90m 374 |[39m     [36mconst[39m startScale [33m=[39m 
+mockState[33m.[39mviewer[33m.[39mcurrentScale[33m;[39m
+     [90m 375 |[39m     click([32m"btn-zoom-in"[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 376 |[39m     
+expect($([32m"zoom-label"[39m)[33m.[39mtextContent)[33m.[39mtoBe([32m`${Math.round((startScale + 0.1) * 
+100)}%`[39m)[33m;[39m
+     [90m     |[39m                                         [31m[1m^[22m[39m
+     [90m 377 |[39m
+     [90m 378 |[39m     click([32m"btn-zoom-out"[39m)[33m;[39m
+     [90m 379 |[39m     
+expect($([32m"zoom-label"[39m)[33m.[39mtextContent)[33m.[39mtoBe([32m`${Math.round(startScale * 
+100)}%`[39m)[33m;[39m[0m
+
+      at Object.toBe (tests/renderer.test.js:376:41)
+
+  ΓùÅ document lifecycle ΓÇ║ editor tools switch pdf.js annotation editor modes
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 3
+    Received: undefined
+
+    [0m [90m 386 |[39m   test([32m"editor tools switch pdf.js annotation editor modes"[39m[33m,[39m () 
+[33m=>[39m {
+     [90m 387 |[39m     click([32m"tool-text"[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 388 |[39m     
+expect(mockState[33m.[39mviewer[33m.[39meditorMode)[33m.[39mtoBe([35m3[39m)[33m;[39m
+     [90m     |[39m                                         [31m[1m^[22m[39m
+     [90m 389 |[39m     expect($([32m"status-text"[39m)[33m.[39mtextContent)[33m.[39mtoMatch([35m/Text 
+mode/i[39m)[33m;[39m
+     [90m 390 |[39m
+     [90m 391 |[39m     click([32m"tool-draw"[39m)[33m;[39m[0m
+
+      at Object.toBe (tests/renderer.test.js:388:41)
+
+  ΓùÅ document lifecycle ΓÇ║ search dispatches a single, correctly typed find event
+
+    expect(received).toHaveLength(expected)
+
+    Expected length: 1
+    Received length: 0
+    Received array:  []
+
+    [0m [90m 407 |[39m
+     [90m 408 |[39m     [36mconst[39m findEvents [33m=[39m mockState[33m.[39mevents[33m.[39mfilter((e) 
+[33m=>[39m e[33m.[39mname [33m===[39m [32m"find"[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 409 |[39m     expect(findEvents)[33m.[39mtoHaveLength([35m1[39m)[33m;[39m
+     [90m     |[39m                        [31m[1m^[22m[39m
+     [90m 410 |[39m     expect(findEvents[[35m0[39m][33m.[39mdata)[33m.[39mtoMatchObject({
+     [90m 411 |[39m       type[33m:[39m [32m"find"[39m[33m,[39m
+     [90m 412 |[39m       query[33m:[39m [32m"hello"[39m[33m,[39m[0m
+
+      at Object.toHaveLength (tests/renderer.test.js:409:24)
+
+  ΓùÅ document lifecycle ΓÇ║ opening another PDF destroys the previous document
+
+    TypeError: mockState.openFileCallback is not a function
+
+    [0m [90m 426 |[39m     [36mconst[39m previous [33m=[39m mockState[33m.[39mviewer[33m.[39m_doc[33m;[39m
+     [90m 427 |[39m     mockState[33m.[39mnextDoc [33m=[39m makeDoc([35m3[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 428 |[39m     
+mockState[33m.[39mopenFileCallback([32m"C:\\docs\\b.pdf"[39m)[33m;[39m
+     [90m     |[39m               [31m[1m^[22m[39m
+     [90m 429 |[39m     [36mawait[39m flush()[33m;[39m
+     [90m 430 |[39m
+     [90m 431 |[39m     
+expect($([32m"page-total"[39m)[33m.[39mtextContent)[33m.[39mtoBe([32m"3"[39m)[33m;[39m[0m
+
+      at Object.openFileCallback (tests/renderer.test.js:428:15)
+
+  ΓùÅ page operations ΓÇ║ combine PDFs merges every selected file and reloads the viewer
+
+    TypeError: mockState.openFileCallback is not a function
+
+    [0m [90m 497 |[39m [36masync[39m [36mfunction[39m openDoc(name[33m,[39m pages) {
+     [90m 498 |[39m   mockState[33m.[39mnextDoc [33m=[39m makeDoc(pages)[33m;[39m
+    [31m[1m>[22m[39m[90m 499 |[39m   
+mockState[33m.[39mopenFileCallback([32m`C:\\docs\\${name}`[39m)[33m;[39m
+     [90m     |[39m             [31m[1m^[22m[39m
+     [90m 500 |[39m   [36mawait[39m flush([35m6[39m)[33m;[39m
+     [90m 501 |[39m }
+     [90m 502 |[39m[0m
+
+      at openFileCallback (tests/renderer.test.js:499:13)
+      at Object.openDoc (tests/renderer.test.js:505:11)
+
+  ΓùÅ page operations ΓÇ║ insert pages asks for a position and inserts after the current page
+
+    TypeError: mockState.openFileCallback is not a function
+
+    [0m [90m 497 |[39m [36masync[39m [36mfunction[39m openDoc(name[33m,[39m pages) {
+     [90m 498 |[39m   mockState[33m.[39mnextDoc [33m=[39m makeDoc(pages)[33m;[39m
+    [31m[1m>[22m[39m[90m 499 |[39m   
+mockState[33m.[39mopenFileCallback([32m`C:\\docs\\${name}`[39m)[33m;[39m
+     [90m     |[39m             [31m[1m^[22m[39m
+     [90m 500 |[39m   [36mawait[39m flush([35m6[39m)[33m;[39m
+     [90m 501 |[39m }
+     [90m 502 |[39m[0m
+
+      at openFileCallback (tests/renderer.test.js:499:13)
+      at Object.openDoc (tests/renderer.test.js:529:11)
+
+  ΓùÅ page operations ΓÇ║ insert pages can append at the end
+
+    TypeError: mockState.openFileCallback is not a function
+
+    [0m [90m 497 |[39m [36masync[39m [36mfunction[39m openDoc(name[33m,[39m pages) {
+     [90m 498 |[39m   mockState[33m.[39mnextDoc [33m=[39m makeDoc(pages)[33m;[39m
+    [31m[1m>[22m[39m[90m 499 |[39m   
+mockState[33m.[39mopenFileCallback([32m`C:\\docs\\${name}`[39m)[33m;[39m
+     [90m     |[39m             [31m[1m^[22m[39m
+     [90m 500 |[39m   [36mawait[39m flush([35m6[39m)[33m;[39m
+     [90m 501 |[39m }
+     [90m 502 |[39m[0m
+
+      at openFileCallback (tests/renderer.test.js:499:13)
+      at Object.openDoc (tests/renderer.test.js:551:11)
+
+  ΓùÅ page operations ΓÇ║ replace page swaps in the first page of another PDF
+
+    TypeError: mockState.openFileCallback is not a function
+
+    [0m [90m 497 |[39m [36masync[39m [36mfunction[39m openDoc(name[33m,[39m pages) {
+     [90m 498 |[39m   mockState[33m.[39mnextDoc [33m=[39m makeDoc(pages)[33m;[39m
+    [31m[1m>[22m[39m[90m 499 |[39m   
+mockState[33m.[39mopenFileCallback([32m`C:\\docs\\${name}`[39m)[33m;[39m
+     [90m     |[39m             [31m[1m^[22m[39m
+     [90m 500 |[39m   [36mawait[39m flush([35m6[39m)[33m;[39m
+     [90m 501 |[39m }
+     [90m 502 |[39m[0m
+
+      at openFileCallback (tests/renderer.test.js:499:13)
+      at Object.openDoc (tests/renderer.test.js:572:11)
+
+  ΓùÅ page operations ΓÇ║ delete page confirms first, then removes the current page
+
+    TypeError: mockState.openFileCallback is not a function
+
+    [0m [90m 497 |[39m [36masync[39m [36mfunction[39m openDoc(name[33m,[39m pages) {
+     [90m 498 |[39m   mockState[33m.[39mnextDoc [33m=[39m makeDoc(pages)[33m;[39m
+    [31m[1m>[22m[39m[90m 499 |[39m   
+mockState[33m.[39mopenFileCallback([32m`C:\\docs\\${name}`[39m)[33m;[39m
+     [90m     |[39m             [31m[1m^[22m[39m
+     [90m 500 |[39m   [36mawait[39m flush([35m6[39m)[33m;[39m
+     [90m 501 |[39m }
+     [90m 502 |[39m[0m
+
+      at openFileCallback (tests/renderer.test.js:499:13)
+      at Object.openDoc (tests/renderer.test.js:591:11)
+
+  ΓùÅ page operations ΓÇ║ cancelling the delete confirmation changes nothing
+
+    TypeError: mockState.openFileCallback is not a function
+
+    [0m [90m 497 |[39m [36masync[39m [36mfunction[39m openDoc(name[33m,[39m pages) {
+     [90m 498 |[39m   mockState[33m.[39mnextDoc [33m=[39m makeDoc(pages)[33m;[39m
+    [31m[1m>[22m[39m[90m 499 |[39m   
+mockState[33m.[39mopenFileCallback([32m`C:\\docs\\${name}`[39m)[33m;[39m
+     [90m     |[39m             [31m[1m^[22m[39m
+     [90m 500 |[39m   [36mawait[39m flush([35m6[39m)[33m;[39m
+     [90m 501 |[39m }
+     [90m 502 |[39m[0m
+
+      at openFileCallback (tests/renderer.test.js:499:13)
+      at Object.openDoc (tests/renderer.test.js:608:11)
+
+  ΓùÅ page operations ΓÇ║ rotate page rotates the current page by 90 degrees
+
+    TypeError: mockState.openFileCallback is not a function
+
+    [0m [90m 497 |[39m [36masync[39m [36mfunction[39m openDoc(name[33m,[39m pages) {
+     [90m 498 |[39m   mockState[33m.[39mnextDoc [33m=[39m makeDoc(pages)[33m;[39m
+    [31m[1m>[22m[39m[90m 499 |[39m   
+mockState[33m.[39mopenFileCallback([32m`C:\\docs\\${name}`[39m)[33m;[39m
+     [90m     |[39m             [31m[1m^[22m[39m
+     [90m 500 |[39m   [36mawait[39m flush([35m6[39m)[33m;[39m
+     [90m 501 |[39m }
+     [90m 502 |[39m[0m
+
+      at openFileCallback (tests/renderer.test.js:499:13)
+      at Object.openDoc (tests/renderer.test.js:622:11)
+
+  ΓùÅ image export ΓÇ║ exports the current page as a PNG
+
+    TypeError: mockState.openFileCallback is not a function
+
+    [0m [90m 497 |[39m [36masync[39m [36mfunction[39m openDoc(name[33m,[39m pages) {
+     [90m 498 |[39m   mockState[33m.[39mnextDoc [33m=[39m makeDoc(pages)[33m;[39m
+    [31m[1m>[22m[39m[90m 499 |[39m   
+mockState[33m.[39mopenFileCallback([32m`C:\\docs\\${name}`[39m)[33m;[39m
+     [90m     |[39m             [31m[1m^[22m[39m
+     [90m 500 |[39m   [36mawait[39m flush([35m6[39m)[33m;[39m
+     [90m 501 |[39m }
+     [90m 502 |[39m[0m
+
+      at openFileCallback (tests/renderer.test.js:499:13)
+      at Object.openDoc (tests/renderer.test.js:650:11)
+
+  ΓùÅ image export ΓÇ║ exports every page into a chosen folder
+
+    TypeError: mockState.openFileCallback is not a function
+
+    [0m [90m 497 |[39m [36masync[39m [36mfunction[39m openDoc(name[33m,[39m pages) {
+     [90m 498 |[39m   mockState[33m.[39mnextDoc [33m=[39m makeDoc(pages)[33m;[39m
+    [31m[1m>[22m[39m[90m 499 |[39m   
+mockState[33m.[39mopenFileCallback([32m`C:\\docs\\${name}`[39m)[33m;[39m
+     [90m     |[39m             [31m[1m^[22m[39m
+     [90m 500 |[39m   [36mawait[39m flush([35m6[39m)[33m;[39m
+     [90m 501 |[39m }
+     [90m 502 |[39m[0m
+
+      at openFileCallback (tests/renderer.test.js:499:13)
+      at Object.openDoc (tests/renderer.test.js:665:11)
+
+  ΓùÅ images to PDF ΓÇ║ saving an opened PDF still suggests an edited copy
+
+    TypeError: mockState.openFileCallback is not a function
+
+    [0m [90m 798 |[39m   test([32m"saving an opened PDF still suggests an edited copy"[39m[33m,[39m 
+[36masync[39m () [33m=>[39m {
+     [90m 799 |[39m     mockState[33m.[39mnextDoc [33m=[39m makeDoc([35m2[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 800 |[39m     
+mockState[33m.[39mopenFileCallback([32m"C:\\docs\\original.pdf"[39m)[33m;[39m
+     [90m     |[39m               [31m[1m^[22m[39m
+     [90m 801 |[39m     [36mawait[39m flush([35m6[39m)[33m;[39m
+     [90m 802 |[39m
+     [90m 803 |[39m     mockState[33m.[39mapi[33m.[39msavePdf[33m.[39mmockClear()[33m;[39m[0m
+
+      at Object.openFileCallback (tests/renderer.test.js:800:15)
+
+FAIL tests/main-process.test.js
+  ΓùÅ IPC registration ΓÇ║ registers every channel the preload uses
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 0
+    + Received  + 2
+
+    @@ -6,10 +6,12 @@
+        "puthiflow:read-file-buffer",
+        "puthiflow:read-image-buffer",
+        "puthiflow:save-image",
+        "puthiflow:save-images",
+        "puthiflow:save-pdf",
+    +   "puthiflow:shell-set",
+    +   "puthiflow:shell-status",
+        "puthiflow:update-check",
+        "puthiflow:update-download",
+        "puthiflow:update-install",
+        "puthiflow:update-status",
+      ]
+
+    [0m [90m 147 |[39m describe([32m"IPC registration"[39m[33m,[39m () [33m=>[39m {
+     [90m 148 |[39m   test([32m"registers every channel the preload uses"[39m[33m,[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 149 |[39m     
+expect([[33m...[39mmockHandlers[33m.[39mkeys()][33m.[39msort())[33m.[39mtoEqual([
+     [90m     |[39m                                             [31m[1m^[22m[39m
+     [90m 150 |[39m       [32m"puthiflow:choose-directory"[39m[33m,[39m
+     [90m 151 |[39m       [32m"puthiflow:get-pending-file"[39m[33m,[39m
+     [90m 152 |[39m       [32m"puthiflow:get-sample-pdf"[39m[33m,[39m[0m
+
+      at Object.toEqual (tests/main-process.test.js:149:45)
+
+  ΓùÅ OS integration ΓÇ║ second-instance forwards the PDF to the existing window
+
+    expect(jest.fn()).toHaveBeenCalledWith(...expected)
+
+    Expected: "puthiflow:open-pdf-file", "C:\\Users\\hrhab\\AppData\\Local\\Temp\\puthiflow-main-Qg7R9a\\sample.pdf"
+
+    Number of calls: 0
+
+    [0m [90m 426 |[39m     [36mconst[39m [win] [33m=[39m mockCreatedWindows[33m;[39m
+     [90m 427 |[39m     expect(win[33m.[39mfocus)[33m.[39mtoHaveBeenCalled()[33m;[39m
+    [31m[1m>[22m[39m[90m 428 |[39m     
+expect(win[33m.[39mwebContents[33m.[39msend)[33m.[39mtoHaveBeenCalledWith(
+     [90m     |[39m                                  [31m[1m^[22m[39m
+     [90m 429 |[39m       [32m"puthiflow:open-pdf-file"[39m[33m,[39m
+     [90m 430 |[39m       path[33m.[39mresolve(pdfPath)
+     [90m 431 |[39m     )[33m;[39m[0m
+
+      at Object.toHaveBeenCalledWith (tests/main-process.test.js:428:34)
+
+  ΓùÅ OS integration ΓÇ║ pending file is delivered exactly once to the renderer
+
+    expect(received).resolves.toBeNull()
+
+    Received: {"files": ["C:\\Users\\hrhab\\AppData\\Local\\Temp\\puthiflow-main-Qg7R9a\\sample.pdf"], "mode": "open"}
+
+    [0m [90m 435 |[39m     [36mconst[39m handler [33m=[39m 
+mockHandlers[33m.[39m[36mget[39m([32m"puthiflow:get-pending-file"[39m)[33m;[39m
+     [90m 436 |[39m     [90m// No PDF was supplied on this test process' command line.[39m
+    [31m[1m>[22m[39m[90m 437 |[39m     [36mawait[39m 
+expect(handler({}))[33m.[39mresolves[33m.[39mtoBeNull()[33m;[39m
+     [90m     |[39m                                        [31m[1m^[22m[39m
+     [90m 438 |[39m   })[33m;[39m
+     [90m 439 |[39m
+     [90m 440 |[39m   test([32m"sample PDF resolves to a bundled, readable file"[39m[33m,[39m [36masync[39m () 
+[33m=>[39m {[0m
+
+      at Object.toBeNull (node_modules/expect/build/index.js:174:22)
+      at Object.toBeNull (tests/main-process.test.js:437:40)
+
+FAIL tests/preload.test.js
+  ΓùÅ exposed API surface ΓÇ║ exposes exactly one bridge object with a small, explicit surface
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    @@ -2,16 +2,18 @@
+        "checkForUpdates",
+        "chooseDirectory",
+        "downloadUpdate",
+        "getPendingFile",
+        "getSamplePdf",
+    +   "getShellIntegration",
+        "getUpdateStatus",
+        "installUpdate",
+    -   "onOpenPdfFile",
+    +   "onOpenFiles",
+        "onUpdateEvent",
+        "openFileDialog",
+        "readFileBuffer",
+        "readImageBuffer",
+        "saveImage",
+        "saveImages",
+        "savePdf",
+    +   "setShellIntegration",
+      ]
+
+    [0m [90m 35 |[39m     [36mconst[39m [name[33m,[39m exposed] [33m=[39m 
+mockExpose[33m.[39mmock[33m.[39mcalls[[35m0[39m][33m;[39m
+     [90m 36 |[39m     expect(name)[33m.[39mtoBe([32m"puthiflowApi"[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 37 |[39m     
+expect([33mObject[39m[33m.[39mkeys(exposed)[33m.[39msort())[33m.[39mtoEqual([
+     [90m    |[39m                                         [31m[1m^[22m[39m
+     [90m 38 |[39m       [32m"checkForUpdates"[39m[33m,[39m
+     [90m 39 |[39m       [32m"chooseDirectory"[39m[33m,[39m
+     [90m 40 |[39m       [32m"downloadUpdate"[39m[33m,[39m[0m
+
+      at Object.toEqual (tests/preload.test.js:37:41)
+
+  ΓùÅ onOpenPdfFile ΓÇ║ registers, forwards and removes the same listener
+
+    TypeError: api.onOpenPdfFile is not a function
+
+    [0m [90m 122 |[39m   test([32m"registers, forwards and removes the same listener"[39m[33m,[39m () 
+[33m=>[39m {
+     [90m 123 |[39m     [36mconst[39m callback [33m=[39m jest[33m.[39mfn()[33m;[39m
+    [31m[1m>[22m[39m[90m 124 |[39m     [36mconst[39m dispose [33m=[39m 
+api[33m.[39monOpenPdfFile(callback)[33m;[39m
+     [90m     |[39m                         [31m[1m^[22m[39m
+     [90m 125 |[39m
+     [90m 126 |[39m     expect(mockOn)[33m.[39mtoHaveBeenCalledWith([32m"puthiflow:open-pdf-file"[39m[33m,[39m 
+expect[33m.[39many([33mFunction[39m))[33m;[39m
+     [90m 127 |[39m     [36mconst[39m [[33m,[39m handler] [33m=[39m 
+mockOn[33m.[39mmock[33m.[39mcalls[[35m0[39m][33m;[39m[0m
+
+      at Object.onOpenPdfFile (tests/preload.test.js:124:25)
+
+  ΓùÅ onOpenPdfFile ΓÇ║ ignores non-function callbacks
+
+    TypeError: api.onOpenPdfFile is not a function
+
+    [0m [90m 135 |[39m
+     [90m 136 |[39m   test([32m"ignores non-function callbacks"[39m[33m,[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 137 |[39m     [36mconst[39m dispose [33m=[39m 
+api[33m.[39monOpenPdfFile([36mnull[39m)[33m;[39m
+     [90m     |[39m                         [31m[1m^[22m[39m
+     [90m 138 |[39m     expect(mockOn)[33m.[39mnot[33m.[39mtoHaveBeenCalled()[33m;[39m
+     [90m 139 |[39m     expect(() [33m=>[39m dispose())[33m.[39mnot[33m.[39mtoThrow()[33m;[39m
+     [90m 140 |[39m   })[33m;[39m[0m
+
+      at Object.onOpenPdfFile (tests/preload.test.js:137:25)
+
+PASS tests/pdf-workflow.test.js
+PASS tests/pdf-ops.test.js
+PASS tests/components.test.js
+PASS tests/updater.test.js
+PASS tests/main-single-instance.test.js
+
+Test Suites: 3 failed, 5 passed, 8 total
+Tests:       24 failed, 113 passed, 137 total
+Snapshots:   0 total
+Time:        8.713 s, estimated 11 s
+Ran all test suites.

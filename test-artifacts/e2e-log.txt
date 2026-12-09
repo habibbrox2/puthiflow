@@ -1,0 +1,9 @@
+
+
+DevTools listening on ws://127.0.0.1:9333/devtools/browser/be55cbcf-f814-44ea-a19c-804bad5371eb
+Error occurred in handler for 'puthiflow:read-image-buffer': Error: Only PNG, JPEG, WebP, GIF, BMP or AVIF images can be opened.
+    at resolveImagePath (F:\Development\Projects\PdfMaster\dist\PuthiFlow-win32-x64\resources\app\src\main.js:127:11)
+    at readImageFile (F:\Development\Projects\PdfMaster\dist\PuthiFlow-win32-x64\resources\app\src\main.js:143:20)
+    at F:\Development\Projects\PdfMaster\dist\PuthiFlow-win32-x64\resources\app\src\main.js:444:10
+    at WebContents.<anonymous> (node:electron/js2c/browser_init:2:82957)
+    at WebContents.emit (node:events:519:28)

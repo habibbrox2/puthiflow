@@ -1,0 +1,126 @@
+﻿node.exe : FAIL tests/main-process.test.js
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (FAIL tests/main-process.test.js:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  window creation
+    ΓêÜ creates a BrowserWindow and loads the bundled index.html (5 ms)
+    ΓêÜ applies hardened webPreferences (2 ms)
+    ΓêÜ window is not shown until ready-to-show (2 ms)
+    ΓêÜ denies window.open and only forwards external http(s) links (5 ms)
+    ΓêÜ blocks in-app navigation away from the bundled UI (1 ms)
+  IPC registration
+    ├ù registers every channel the preload uses (5 ms)
+    ΓêÜ open-file-dialog sanitizes caller options (1 ms)
+    ΓêÜ open-file-dialog keeps multi-select and folder picks (1 ms)
+    ΓêÜ open-file-dialog drops unknown properties
+    ΓêÜ open-file-dialog keeps the full PDF-and-images filter (1 ms)
+    ΓêÜ open-file-dialog rejects unsafe filter entries (1 ms)
+    ΓêÜ read-file-buffer returns real bytes for a real PDF (2 ms)
+    ΓêÜ read-image-buffer returns image bytes for supported formats (6 ms)
+    ΓêÜ read-image-buffer accepts every advertised extension (14 ms)
+    ΓêÜ read-image-buffer refuses PDFs, unknown types and missing files (17 ms)
+    ΓêÜ read-image-buffer refuses empty image files (8 ms)
+    ΓêÜ save-pdf writes bytes and appends a .pdf extension (3 ms)
+    ΓêÜ save-pdf rejects missing payloads (1 ms)
+    ΓêÜ save-image writes PNG bytes and appends a .png extension (4 ms)
+    ΓêÜ save-image sanitizes the default name and rejects bad payloads (1 ms)
+    ΓêÜ save-images writes a sanitized batch into an existing folder (3 ms)
+    ΓêÜ save-images rejects relative, missing and file destinations (2 ms)
+    ΓêÜ choose-directory returns the picked folder (1 ms)
+  path validation (security)
+    ΓêÜ rejects non-string (4 ms)
+    ΓêÜ rejects empty
+    ΓêÜ rejects wrong extension
+    ΓêÜ rejects directory (1 ms)
+    ΓêÜ rejects missing file (2 ms)
+    ΓêÜ rejects empty PDF files (3 ms)
+    ΓêÜ accepts a real PDF and resolves it to an absolute path (1 ms)
+    ΓêÜ read-file-buffer refuses non-PDF paths before touching disk (2 ms)
+    ΓêÜ isValidPdfBytes accepts typed arrays/ArrayBuffers only (1 ms)
+  OS integration
+    ΓêÜ getPdfFromArgs finds a PDF among flags
+    ΓêÜ getPdfFromArgs ignores flags and non-PDF arguments (1 ms)
+    ΓêÜ getPdfFromArgs accepts images so Open-with works (1 ms)
+    ├ù second-instance forwards the PDF to the existing window (1 ms)
+    ├ù pending file is delivered exactly once to the renderer (1 ms)
+    ΓêÜ sample PDF resolves to a bundled, readable file (2 ms)
+
+  ΓùÅ IPC registration ΓÇ║ registers every channel the preload uses
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 0
+    + Received  + 2
+
+    @@ -6,10 +6,12 @@
+        "puthiflow:read-file-buffer",
+        "puthiflow:read-image-buffer",
+        "puthiflow:save-image",
+        "puthiflow:save-images",
+        "puthiflow:save-pdf",
+    +   "puthiflow:shell-set",
+    +   "puthiflow:shell-status",
+        "puthiflow:update-check",
+        "puthiflow:update-download",
+        "puthiflow:update-install",
+        "puthiflow:update-status",
+      ]
+
+    [0m [90m 147 |[39m describe([32m"IPC registration"[39m[33m,[39m () [33m=>[39m {
+     [90m 148 |[39m   test([32m"registers every channel the preload uses"[39m[33m,[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 149 |[39m     
+expect([[33m...[39mmockHandlers[33m.[39mkeys()][33m.[39msort())[33m.[39mtoEqual([
+     [90m     |[39m                                             [31m[1m^[22m[39m
+     [90m 150 |[39m       [32m"puthiflow:choose-directory"[39m[33m,[39m
+     [90m 151 |[39m       [32m"puthiflow:get-pending-file"[39m[33m,[39m
+     [90m 152 |[39m       [32m"puthiflow:get-sample-pdf"[39m[33m,[39m[0m
+
+      at Object.toEqual (tests/main-process.test.js:149:45)
+
+  ΓùÅ OS integration ΓÇ║ second-instance forwards the PDF to the existing window
+
+    expect(jest.fn()).toHaveBeenCalledWith(...expected)
+
+    Expected: "puthiflow:open-pdf-file", "C:\\Users\\hrhab\\AppData\\Local\\Temp\\puthiflow-main-c765pq\\sample.pdf"
+
+    Number of calls: 0
+
+    [0m [90m 426 |[39m     [36mconst[39m [win] [33m=[39m mockCreatedWindows[33m;[39m
+     [90m 427 |[39m     expect(win[33m.[39mfocus)[33m.[39mtoHaveBeenCalled()[33m;[39m
+    [31m[1m>[22m[39m[90m 428 |[39m     
+expect(win[33m.[39mwebContents[33m.[39msend)[33m.[39mtoHaveBeenCalledWith(
+     [90m     |[39m                                  [31m[1m^[22m[39m
+     [90m 429 |[39m       [32m"puthiflow:open-pdf-file"[39m[33m,[39m
+     [90m 430 |[39m       path[33m.[39mresolve(pdfPath)
+     [90m 431 |[39m     )[33m;[39m[0m
+
+      at Object.toHaveBeenCalledWith (tests/main-process.test.js:428:34)
+
+  ΓùÅ OS integration ΓÇ║ pending file is delivered exactly once to the renderer
+
+    expect(received).resolves.toBeNull()
+
+    Received: {"files": ["C:\\Users\\hrhab\\AppData\\Local\\Temp\\puthiflow-main-c765pq\\sample.pdf"], "mode": "open"}
+
+    [0m [90m 435 |[39m     [36mconst[39m handler [33m=[39m 
+mockHandlers[33m.[39m[36mget[39m([32m"puthiflow:get-pending-file"[39m)[33m;[39m
+     [90m 436 |[39m     [90m// No PDF was supplied on this test process' command line.[39m
+    [31m[1m>[22m[39m[90m 437 |[39m     [36mawait[39m 
+expect(handler({}))[33m.[39mresolves[33m.[39mtoBeNull()[33m;[39m
+     [90m     |[39m                                        [31m[1m^[22m[39m
+     [90m 438 |[39m   })[33m;[39m
+     [90m 439 |[39m
+     [90m 440 |[39m   test([32m"sample PDF resolves to a bundled, readable file"[39m[33m,[39m [36masync[39m () 
+[33m=>[39m {[0m
+
+      at Object.toBeNull (node_modules/expect/build/index.js:174:22)
+      at Object.toBeNull (tests/main-process.test.js:437:40)
+
+Test Suites: 1 failed, 1 total
+Tests:       3 failed, 35 passed, 38 total
+Snapshots:   0 total
+Time:        1.812 s, estimated 3 s
+Ran all test suites matching /tests\\main-process.test.js/i.

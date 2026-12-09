@@ -1,18 +1,60 @@
-﻿// PuthiFlow Renderer - PDF viewer + editor (forms, text, draw, highlight, signature, search)
+﻿// PuthiFlow renderer — PDF viewer + editor built on the vendored pdf.js viewer.
+//
+// Rendering, search and annotation editing come from pdf.js; structural edits
+// (combine, insert/replace/delete pages, image stamps) are delegated to
+// ./pdf-ops.js (pdf-lib) and the result is reloaded into the viewer.
 import * as pdfjsLib from "./vendor/pdfjs/build/pdf.mjs";
-import { EventBus, PDFViewer, PDFFindController } from "./vendor/pdfjs/web/pdf_viewer.mjs";
+import {
+  EventBus,
+  PDFViewer,
+  PDFFindController,
+  PDFLinkService,
+} from "./vendor/pdfjs/web/pdf_viewer.mjs";
+import {
+  addImageStamp,
+  deletePage,
+  imagesToPdf,
+  insertPdfPages,
+  mergePdfs,
+  replacePage,
+  rotatePage,
+} from "./pdf-ops.js";
 
 const AnnotationEditorType = pdfjsLib.AnnotationEditorType;
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = "./vendor/pdfjs/build/pdf.worker.mjs";
 
+const MAX_SOURCE_BYTES_FOR_FALLBACK = 32 * 1024 * 1024;
+const MAX_BULK_EXPORT_PAGES = 300;
+// Phone photos, WhatsApp/Imo images and stickers, and common forwards.
+const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "jfif", "webp", "gif", "bmp", "avif"];
+const IMAGE_FILE_RE = /\.(png|jpe?g|jfif|webp|gif|bmp|avif)$/i;
+const PDF_FILE_RE = /\.pdf$/i;
+// Recognised so the error message can say *why* an image cannot be decoded.
+const UNSUPPORTED_IMAGE_RE = /\.(tiff?|heic|heif|psd|raw|cr2|nef|arw|dng)$/i;
+const OPEN_DIALOG_FILTERS = [
+  { name: "PDF and images", extensions: ["pdf", ...IMAGE_EXTENSIONS] },
+  { name: "PDF Files", extensions: ["pdf"] },
+  { name: "Images", extensions: IMAGE_EXTENSIONS },
+];
+const PDF_DIALOG_FILTERS = [{ name: "PDF Files", extensions: ["pdf"] }];
+
 const state = {
   pdfDoc: null,
+  loadingTask: null,
+  sourceBytes: null,
+  loadToken: 0,
   fileName: "",
   filePath: null,
   scale: 1.0,
+  lastQuery: "",
+  isSearching: false,
   pendingSignatureDataUrl: null,
-  editorMode: "select", // select|text|draw|highlight|signature
+  pendingStampBytes: null,
+  pendingStampType: null,
+  editorMode: "select",
+  dirty: false,
+  shellEnabled: false,
 };
 
 const el = {};
@@ -20,116 +62,475 @@ const $ = (id) => document.getElementById(id);
 
 let eventBus;
 let pdfViewer;
+let pdfLinkService;
 let findController;
+let toastTimer = null;
+let busyDepth = 0;
+let choiceResolve = null;
 
-function setStatus(text) { if (el.statusText) el.statusText.textContent = text; }
+const updatePanelState = {
+  status: "idle",
+  percent: 0,
+  panelOpen: false,
+  currentVersion: "",
+};
 
-function updateUi() {
-  const hasDoc = !!state.pdfDoc;
-  const pageNum = pdfViewer ? pdfViewer.currentPageNumber : 0;
-  const pageCount = pdfViewer ? pdfViewer.pagesCount : 0;
-  el.pageCurrent.textContent = String(pageCount ? pageNum : 0);
-  el.pageTotal.textContent = String(pageCount || 0);
-  el.pageIndicator.textContent = `${pageCount ? pageNum : 0} / ${pageCount || 0}`;
-  el.zoomLabel.textContent = Math.round((pdfViewer?.currentScale || state.scale || 1) * 100) + "%";
-  el.fileName.textContent = state.fileName || "No document open";
+/* ------------------------------------------------------------------ */
+/* Small UI helpers                                                    */
+/* ------------------------------------------------------------------ */
 
-  el.btnPrev.disabled = !hasDoc || pageNum <= 1;
-  el.btnNext.disabled = !hasDoc || pageNum >= pageCount;
-  el.btnZoomIn.disabled = !hasDoc;
-  el.btnZoomOut.disabled = !hasDoc;
-  el.btnFit.disabled = !hasDoc;
-  el.btnPrint.disabled = !hasDoc;
-  el.btnSave.disabled = !hasDoc;
-  el.toolSelect.disabled = !hasDoc;
-  el.toolText.disabled = !hasDoc;
-  el.toolDraw.disabled = !hasDoc;
-  el.toolHighlight.disabled = !hasDoc;
-  el.toolSign.disabled = !hasDoc;
-  el.fontSelect.disabled = !hasDoc;
-  el.btnSearchPrev.disabled = !hasDoc;
-  el.btnSearchNext.disabled = !hasDoc;
-  el.searchInput.disabled = !hasDoc;
+function setStatus(text) {
+  if (el.statusText) el.statusText.textContent = text;
 }
 
-function showViewer() { el.emptyState.style.display = "none"; }
-function showEmpty() { el.emptyState.style.display = "flex"; }
+function toast(message, ms = 2800) {
+  if (!el.toast) return;
+  el.toast.textContent = message;
+  el.toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.toast.classList.remove("show"), ms);
+}
+
+function showBusy(text) {
+  busyDepth += 1;
+  setBusyText(text);
+  if (el.loading) el.loading.classList.add("on");
+}
+
+/** Changes the busy label without unbalancing the show/hide counter. */
+function setBusyText(text) {
+  if (el.loadingText) el.loadingText.textContent = text || "Working…";
+}
+
+function hideBusy() {
+  busyDepth = Math.max(0, busyDepth - 1);
+  if (!busyDepth && el.loading) el.loading.classList.remove("on");
+}
+
+function baseName() {
+  return (state.fileName || "document").replace(/\.pdf$/i, "");
+}
+
+function toBytes(data) {
+  if (!data) return null;
+  if (data instanceof Uint8Array) return data;
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (ArrayBuffer.isView(data)) {
+    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  }
+  if (data.buffer instanceof ArrayBuffer) return new Uint8Array(data.buffer);
+  if (Array.isArray(data)) return new Uint8Array(data);
+  return null;
+}
+
+function bytesFromIpc(data) {
+  if (!data) throw new Error("The file could not be read.");
+  if (data instanceof Uint8Array || data instanceof ArrayBuffer) return toBytes(data);
+  if (data.buffer) return toBytes(data.buffer);
+  return toBytes(data);
+}
+
+function markDirty(dirty = true) {
+  state.dirty = dirty;
+  if (el.fileName) el.fileName.classList.toggle("dirty", Boolean(dirty));
+}
+
+/* ------------------------------------------------------------------ */
+/* Modals                                                             */
+/* ------------------------------------------------------------------ */
+
+function openModal(id) {
+  const node = $(id);
+  if (node) node.classList.add("open");
+}
+
+function closeModal(id) {
+  const node = $(id);
+  if (node) node.classList.remove("open");
+}
+
+function closeAllMenus() {
+  if (el.pagesMenu) el.pagesMenu.classList.remove("open");
+  if (el.btnPages) el.btnPages.setAttribute("aria-expanded", "false");
+}
+
+/**
+ * Reusable modal chooser. Resolves with the selected option value,
+ * "ok" when there are no options, or null when cancelled.
+ */
+function showChoiceModal({
+  title,
+  message = "",
+  options = [],
+  confirmLabel = "Continue",
+  danger = false,
+}) {
+  if (!el.choiceModal) return Promise.resolve("ok");
+  return new Promise((resolve) => {
+    if (choiceResolve) choiceResolve(null);
+    choiceResolve = resolve;
+
+    el.choiceTitle.textContent = title || "Confirm";
+    el.choiceMessage.textContent = message;
+    el.choiceMessage.style.display = message ? "" : "none";
+    el.choiceOk.textContent = confirmLabel;
+    el.choiceOk.classList.toggle("danger", Boolean(danger));
+
+    el.choiceOptions.textContent = "";
+    options.forEach((option, index) => {
+      const label = document.createElement("label");
+      label.className = "choice-option";
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = "choice-option";
+      input.value = option.value;
+      input.checked = option.checked !== undefined ? option.checked : index === 0;
+      const text = document.createElement("span");
+      text.textContent = option.label;
+      label.append(input, text);
+      el.choiceOptions.appendChild(label);
+    });
+
+    openModal("choice-modal");
+    if (el.choiceOk) el.choiceOk.focus();
+  });
+}
+
+function resolveChoice(value) {
+  closeModal("choice-modal");
+  const resolve = choiceResolve;
+  choiceResolve = null;
+  if (resolve) resolve(value);
+}
+
+function selectedChoice() {
+  const checked = el.choiceOptions
+    ? el.choiceOptions.querySelector("input[name=\"choice-option\"]:checked")
+    : null;
+  return checked ? checked.value : "ok";
+}
+
+/* ------------------------------------------------------------------ */
+/* Viewer state                                                       */
+/* ------------------------------------------------------------------ */
+
+function updateUi() {
+  const hasDoc = Boolean(state.pdfDoc);
+  const pageNum = pdfViewer && hasDoc ? pdfViewer.currentPageNumber : 0;
+  const pageCount = pdfViewer ? pdfViewer.pagesCount : 0;
+
+  if (el.pageCurrent) el.pageCurrent.textContent = String(pageCount ? pageNum : 0);
+  if (el.pageTotal) el.pageTotal.textContent = String(pageCount || 0);
+  if (el.pageIndicator) {
+    el.pageIndicator.textContent = `${pageCount ? pageNum : 0} / ${pageCount || 0}`;
+  }
+  if (el.zoomLabel) {
+    const scale = (pdfViewer ? pdfViewer.currentScale : state.scale) || 1;
+    el.zoomLabel.textContent = `${Math.round(scale * 100)}%`;
+  }
+  if (el.fileName) {
+    el.fileName.textContent = state.fileName || "No document open";
+    el.fileName.title = state.fileName || "";
+  }
+
+  if (el.pageInput) {
+    el.pageInput.disabled = !hasDoc;
+    el.pageInput.max = String(pageCount || 0);
+    if (document.activeElement !== el.pageInput) {
+      el.pageInput.value = String(pageCount ? pageNum : 0);
+    }
+  }
+
+  const controls = [
+    el.btnPrev,
+    el.btnNext,
+    el.btnZoomIn,
+    el.btnZoomOut,
+    el.btnFit,
+    el.btnPrint,
+    el.btnSave,
+    el.btnCloseDoc,
+    el.toolSelect,
+    el.toolText,
+    el.toolDraw,
+    el.toolHighlight,
+    el.toolSign,
+    el.fontSelect,
+    el.btnSearchPrev,
+    el.btnSearchNext,
+    el.searchInput,
+  ];
+  for (const node of controls) {
+    if (node) node.disabled = !hasDoc;
+  }
+
+  if (hasDoc) {
+    if (el.btnPrev) el.btnPrev.disabled = pageNum <= 1;
+    if (el.btnNext) el.btnNext.disabled = pageNum >= pageCount;
+  }
+
+  const structural = [
+    el.menuMerge,
+    el.menuInsert,
+    el.menuReplace,
+    el.menuDelete,
+    el.menuRotate,
+    el.menuExportImage,
+    el.menuExportAll,
+    el.menuAddImage,
+    el.sideMerge,
+    el.sideInsert,
+    el.sideReplace,
+    el.sideDelete,
+    el.sideExport,
+    el.sideImage,
+  ];
+  for (const node of structural) {
+    if (node) node.disabled = !hasDoc;
+  }
+  if (el.menuDelete) el.menuDelete.disabled = !hasDoc || pageCount <= 1;
+  if (el.sideDelete) el.sideDelete.disabled = !hasDoc || pageCount <= 1;
+
+  if (el.btnPages) {
+    el.btnPages.disabled = !hasDoc;
+    // The menu button must stay reachable so the actions can explain themselves.
+    el.btnPages.disabled = false;
+    el.btnPages.title = hasDoc ? "Page and image tools" : "Open a PDF to use page tools";
+  }
+}
+
+function showViewer() {
+  if (el.emptyState) el.emptyState.style.display = "none";
+}
+
+function showEmpty() {
+  if (el.emptyState) el.emptyState.style.display = "flex";
+}
 
 function setActiveTool(tool) {
   state.editorMode = tool;
-  for (const [name, node] of [["select", el.toolSelect], ["text", el.toolText], ["draw", el.toolDraw], ["highlight", el.toolHighlight], ["signature", el.toolSign]]) {
-    node.classList.toggle("active", name === tool);
+  const tools = [
+    ["select", el.toolSelect],
+    ["text", el.toolText],
+    ["draw", el.toolDraw],
+    ["highlight", el.toolHighlight],
+    ["signature", el.toolSign],
+  ];
+  for (const [name, node] of tools) {
+    if (node) node.classList.toggle("active", name === tool);
+  }
+}
+
+function setEditorMode(mode) {
+  try {
+    pdfViewer.annotationEditorMode = { mode };
+    return true;
+  } catch (_) {
+    setStatus("Editing is not available for this document.");
+    return false;
   }
 }
 
 function applyEditorMode(tool) {
-  if (!pdfViewer) return;
+  if (!pdfViewer || !state.pdfDoc) return;
   setActiveTool(tool);
   const T = AnnotationEditorType;
+
   switch (tool) {
     case "text":
-      pdfViewer.annotationEditorMode = { mode: T.FREETEXT };
-      setStatus("Text mode: click on page to add text (Unicode/Bangla supported)");
+      setEditorMode(T.FREETEXT);
+      applySelectedFont(true);
+      setStatus("Text mode: click on the page to add text (Unicode/Bangla supported)");
       break;
     case "draw":
-      pdfViewer.annotationEditorMode = { mode: T.INK };
+      setEditorMode(T.INK);
       setStatus("Draw mode: draw on the page");
       break;
     case "highlight":
-      pdfViewer.annotationEditorMode = { mode: T.HIGHLIGHT };
+      setEditorMode(T.HIGHLIGHT);
       setStatus("Highlight mode: select text to highlight");
       break;
     case "signature":
-      // keep select mode; signature is inserted as stamp image after drawing
-      pdfViewer.annotationEditorMode = { mode: T.STAMP };
+      setEditorMode(T.STAMP);
       openSignatureModal();
-      setStatus("Signature mode: draw signature, then click page to place");
+      setStatus("Signature mode: draw a signature, then place it on the page");
       break;
     case "select":
     default:
-      pdfViewer.annotationEditorMode = { mode: T.NONE };
+      setEditorMode(T.NONE);
       setStatus("Select mode");
       break;
   }
 }
 
-async function loadPdfFromArrayBuffer(arrayBuffer, name, filePath = null) {
+/* ------------------------------------------------------------------ */
+/* Document lifecycle                                                 */
+/* ------------------------------------------------------------------ */
+
+async function getWorkingBytes() {
+  if (state.pdfDoc && typeof state.pdfDoc.saveDocument === "function") {
+    const data = await state.pdfDoc.saveDocument();
+    const bytes = toBytes(data);
+    if (bytes && bytes.byteLength) return bytes;
+  }
+  if (state.sourceBytes && state.sourceBytes.byteLength) {
+    return state.sourceBytes.slice();
+  }
+  throw new Error("This document cannot be edited.");
+}
+
+async function destroyCurrentDocument() {
+  const doc = state.pdfDoc;
+  const task = state.loadingTask;
+  state.pdfDoc = null;
+  state.loadingTask = null;
+  state.sourceBytes = null;
+  state.fileName = "";
+  state.filePath = null;
+  state.isSearching = false;
+  state.lastQuery = "";
+  state.pendingStampBytes = null;
+  markDirty(false);
+
+  if (pdfViewer) pdfViewer.setDocument(null);
+  if (pdfLinkService) pdfLinkService.setDocument(null);
+  if (findController) findController.setDocument(null);
+
   try {
-    setStatus("Loading PDF...");
-    const bytes = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
-    const loadingTask = pdfjsLib.getDocument({ data: bytes });
-    const pdfDoc = await loadingTask.promise;
-    state.pdfDoc = pdfDoc;
-    state.fileName = name || "Document.pdf";
-    state.filePath = filePath || null;
-    pdfViewer.setDocument(pdfDoc);
-    findController.setDocument(pdfDoc);
-    showViewer();
-    updateUi();
-    setStatus("Opened: " + state.fileName);
-  } catch (err) {
-    console.error("PDF load failed:", err);
-    setStatus("Failed to open PDF");
-    alert("Could not open this PDF file.\n\n" + (err && err.message ? err.message : String(err)));
+    await doc?.destroy();
+  } catch (_) {
+    /* already destroyed */
+  }
+  try {
+    await task?.destroy();
+  } catch (_) {
+    /* already destroyed */
   }
 }
 
-async function openFromFilePicker() {
-  if (window.puthiflowApi && window.puthiflowApi.openFileDialog && window.puthiflowApi.readFileBuffer) {
+/**
+ * Loads a PDF from memory. The previous document is only replaced once the new
+ * one parses successfully, so a failed open never destroys what the user sees.
+ */
+async function loadPdfFromArrayBuffer(arrayBuffer, name, filePath = null, options = {}) {
+  const bytes = toBytes(arrayBuffer);
+  if (!bytes || !bytes.byteLength) {
+    setStatus("Failed to open PDF: the file is empty.");
+    return false;
+  }
+
+  const token = ++state.loadToken;
+  setStatus("Loading PDF…");
+  const loadingTask = pdfjsLib.getDocument({ data: bytes.slice() });
+
+  let pdfDoc;
+  try {
+    pdfDoc = await loadingTask.promise;
+  } catch (err) {
+    if (token !== state.loadToken) return false;
+    const message = err && err.message ? err.message : String(err);
+    setStatus(`Failed to open PDF: ${message}`);
+    toast(`Could not open PDF: ${message}`);
+    return false;
+  }
+
+  if (token !== state.loadToken) {
     try {
-      const result = await window.puthiflowApi.openFileDialog({
-        properties: ["openFile"],
-        filters: [{ name: "PDF Files", extensions: ["pdf"] }]
-      });
-      if (!result || result.canceled || !result.filePaths || !result.filePaths[0]) return;
-      const filePath = result.filePaths[0];
-      const data = await window.puthiflowApi.readFileBuffer(filePath);
-      const bytes = data && data.buffer ? new Uint8Array(data.buffer) : new Uint8Array(data);
-      const name = (data && data.name) ? data.name : (filePath.split(/[\\/]/).pop() || "Document.pdf");
-      await loadPdfFromArrayBuffer(bytes, name, filePath);
+      await pdfDoc.destroy();
+    } catch (_) {
+      /* superseded document */
+    }
+    return false;
+  }
+
+  await destroyCurrentDocument();
+  state.pdfDoc = pdfDoc;
+  state.loadingTask = loadingTask;
+  state.sourceBytes =
+    bytes.byteLength <= MAX_SOURCE_BYTES_FOR_FALLBACK ? bytes.slice() : null;
+  state.fileName = name || "Document.pdf";
+  state.filePath = filePath || null;
+
+  pdfViewer.setDocument(pdfDoc);
+  pdfLinkService.setDocument(pdfDoc);
+  findController.setDocument(pdfDoc);
+  showViewer();
+  setActiveTool("select");
+
+  const targetPage = Math.min(
+    Math.max(1, Number.parseInt(options.page, 10) || 1),
+    pdfDoc.numPages
+  );
+  if (targetPage > 1) pdfViewer.currentPageNumber = targetPage;
+
+  updateUi();
+  setStatus(`Opened: ${state.fileName}`);
+  markDirty(false);
+  return true;
+}
+
+async function openPath(filePath) {
+  const api = window.puthiflowApi;
+  if (!api) {
+    setStatus("File access is not available.");
+    return false;
+  }
+  if (IMAGE_FILE_RE.test(String(filePath))) {
+    return openImagesAsPdf([filePath]);
+  }
+  if (!api.readFileBuffer) {
+    setStatus("File access is not available.");
+    return false;
+  }
+  try {
+    const data = await api.readFileBuffer(filePath);
+    const bytes = bytesFromIpc(data);
+    const fromPath = String(filePath).split(/[\\/]/).pop();
+    const name = fromPath || (data && data.name) || "Document.pdf";
+    return await loadPdfFromArrayBuffer(bytes, name, filePath);
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err);
+    setStatus(`Failed to open PDF: ${message}`);
+    toast(`Could not open PDF: ${message}`);
+    return false;
+  }
+}
+
+function choosePdfFiles({ multiple = false, filters } = {}) {
+  const api = window.puthiflowApi;
+  if (!api || !api.openFileDialog) return null;
+  return api.openFileDialog({
+    properties: multiple ? ["openFile", "multiSelections"] : ["openFile"],
+    filters: filters || PDF_DIALOG_FILTERS,
+  });
+}
+
+/** The Open button accepts PDFs and every supported image format. */
+function chooseOpenFiles({ multiple = true } = {}) {
+  const api = window.puthiflowApi;
+  if (!api || !api.openFileDialog) return null;
+  return api.openFileDialog({
+    properties: multiple ? ["openFile", "multiSelections"] : ["openFile"],
+    filters: OPEN_DIALOG_FILTERS,
+  });
+}
+
+async function openFromFilePicker() {
+  if (window.puthiflowApi && window.puthiflowApi.openFileDialog) {
+    try {
+      const result = await chooseOpenFiles();
+      if (!result || result.canceled || !result.filePaths) return;
+      const picked = result.filePaths.filter(Boolean);
+      if (!picked.length) return;
+      closeSidebar();
+      if (IMAGE_FILE_RE.test(picked[0])) {
+        await openImagesAsPdf(picked);
+      } else {
+        await openPath(picked[0]);
+      }
       return;
     } catch (err) {
-      console.warn("Native open failed, fallback:", err);
+      console.warn("Native open failed, falling back to file input:", err);
     }
   }
   el.filePicker.value = "";
@@ -139,193 +540,283 @@ async function openFromFilePicker() {
 async function handleFileInputChange(event) {
   const file = event.target.files && event.target.files[0];
   if (!file) return;
+  if (IMAGE_FILE_RE.test(file.name)) {
+    await convertDroppedImages([file]);
+    return;
+  }
+  if (!/\.pdf$/i.test(file.name)) {
+    setStatus("Failed to open: choose a PDF or an image file.");
+    toast("That file type is not supported. Use a PDF or an image.");
+    return;
+  }
   const buffer = await file.arrayBuffer();
   await loadPdfFromArrayBuffer(buffer, file.name, null);
 }
 
 async function openSample() {
+  setStatus("Loading sample…");
   try {
-    setStatus("Loading sample...");
-    for (const url of ["../test.pdf", "./test.pdf", "test.pdf"]) {
-      try {
-        const res = await fetch(url);
-        if (!res.ok) continue;
-        const buf = await res.arrayBuffer();
-        await loadPdfFromArrayBuffer(buf, "test.pdf", null);
-        return;
-      } catch (_) { /* try next */ }
+    if (window.puthiflowApi && window.puthiflowApi.getSamplePdf) {
+      const data = await window.puthiflowApi.getSamplePdf();
+      const bytes = bytesFromIpc(data);
+      await loadPdfFromArrayBuffer(bytes, (data && data.name) || "sample.pdf", null);
+      closeSidebar();
+      return;
     }
-    throw new Error("Sample PDF not found");
+    throw new Error("Sample PDF is not available.");
   } catch (err) {
-    alert("Could not open sample PDF.\n\n" + (err && err.message ? err.message : err));
+    const message = err && err.message ? err.message : String(err);
+    setStatus(`Failed to open sample PDF: ${message}`);
+    toast(`Could not open the sample: ${message}`);
   }
 }
 
-function onPrev() { if (!pdfViewer || pdfViewer.currentPageNumber <= 1) return; pdfViewer.currentPageNumber -= 1; }
-function onNext() { if (!pdfViewer || pdfViewer.currentPageNumber >= pdfViewer.pagesCount) return; pdfViewer.currentPageNumber += 1; }
-function zoomIn() { if (!pdfViewer) return; pdfViewer.currentScale = Math.min((pdfViewer.currentScale || 1) + 0.1, 4); }
-function zoomOut() { if (!pdfViewer) return; pdfViewer.currentScale = Math.max((pdfViewer.currentScale || 1) - 0.1, 0.3); }
-function fitWidth() { if (!pdfViewer) return; pdfViewer.currentScaleValue = "page-width"; }
+/* ------------------------------------------------------------------ */
+/* Navigation and zoom                                                */
+/* ------------------------------------------------------------------ */
+
+function onPrev() {
+  if (!pdfViewer || pdfViewer.currentPageNumber <= 1) return;
+  pdfViewer.currentPageNumber -= 1;
+}
+
+function onNext() {
+  if (!pdfViewer || pdfViewer.currentPageNumber >= pdfViewer.pagesCount) return;
+  pdfViewer.currentPageNumber += 1;
+}
+
+function gotoPage(value) {
+  if (!pdfViewer || !pdfViewer.pagesCount) return;
+  const target = Math.min(
+    Math.max(1, Number.parseInt(value, 10) || 1),
+    pdfViewer.pagesCount
+  );
+  pdfViewer.currentPageNumber = target;
+  updateUi();
+}
+
+function zoomIn() {
+  if (!pdfViewer || !state.pdfDoc) return;
+  pdfViewer.currentScale = Math.min((pdfViewer.currentScale || 1) + 0.1, 4);
+}
+
+function zoomOut() {
+  if (!pdfViewer || !state.pdfDoc) return;
+  pdfViewer.currentScale = Math.max((pdfViewer.currentScale || 1) - 0.1, 0.3);
+}
+
+function fitWidth() {
+  if (!pdfViewer || !state.pdfDoc) return;
+  pdfViewer.currentScaleValue = "page-width";
+}
 
 function doPrint() {
-  // Browser/Electron print of current view; for full fidelity users can Save then print.
+  if (!state.pdfDoc) return;
   window.print();
 }
 
+/* ------------------------------------------------------------------ */
+/* Save                                                               */
+/* ------------------------------------------------------------------ */
+
 async function savePdf() {
   if (!state.pdfDoc) return;
+  showBusy("Preparing PDF…");
   try {
-    setStatus("Saving PDF...");
-    const data = await state.pdfDoc.saveDocument();
-    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
-    const defaultPath = state.fileName ? state.fileName.replace(/\.pdf$/i, "") + "-edited.pdf" : "document-edited.pdf";
+    const bytes = await getWorkingBytes();
+    // A document that has never been saved (dragged in, or built from images)
+    // keeps its own name instead of gaining an "-edited" suffix.
+    const defaultPath = state.filePath ? `${baseName()}-edited.pdf` : state.fileName || "document.pdf";
+
     if (window.puthiflowApi && window.puthiflowApi.savePdf) {
       const result = await window.puthiflowApi.savePdf(defaultPath, bytes);
       if (result && !result.canceled) {
-        setStatus("Saved: " + (result.filePath || defaultPath));
+        markDirty(false);
+        setStatus(`Saved: ${result.filePath || defaultPath}`);
+        toast(`Saved ${result.filePath || defaultPath}`);
       } else {
         setStatus("Save canceled");
       }
       return;
     }
-    // Fallback download
+
     const blob = new Blob([bytes], { type: "application/pdf" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = defaultPath;
     a.click();
     URL.revokeObjectURL(a.href);
-    setStatus("Saved: " + defaultPath);
+    markDirty(false);
+    setStatus(`Saved: ${defaultPath}`);
   } catch (err) {
-    console.error("Save failed:", err);
-    setStatus("Save failed");
-    alert("Could not save PDF.\n\n" + (err && err.message ? err.message : err));
+    const message = err && err.message ? err.message : String(err);
+    setStatus(`Save failed: ${message}`);
+    toast(`Save failed: ${message}`);
+  } finally {
+    hideBusy();
   }
 }
 
-// -------- Search ----------
-function runSearch(direction = "next") {
-  if (!findController) return;
+/* ------------------------------------------------------------------ */
+/* Search                                                             */
+/* ------------------------------------------------------------------ */
+
+function runSearch(direction) {
+  if (!pdfViewer || !state.pdfDoc || !eventBus) return;
   const query = (el.searchInput.value || "").trim();
-  if (!query) { el.searchCount.textContent = ""; return; }
-  const cmd = direction === "prev" ? "findprevious" : "find";
-  eventBus.dispatch("find", { type: "", query, phraseSearch: true, caseSensitive: false, entireWord: false, highlightAll: true, findPrevious: direction === "prev" });
-  // Also trigger again with proper command for older viewers
-  eventBus.dispatch("find", { type: cmd, query, phraseSearch: true, caseSensitive: false, entireWord: false, highlightAll: true, findPrevious: direction === "prev" });
+  if (!query) {
+    el.searchCount.textContent = "";
+    state.isSearching = false;
+    state.lastQuery = "";
+    return;
+  }
+  const type = state.isSearching && state.lastQuery === query ? "findagain" : "find";
+  state.isSearching = true;
+  state.lastQuery = query;
+  eventBus.dispatch("find", {
+    type,
+    query,
+    phraseSearch: true,
+    caseSensitive: false,
+    entireWord: false,
+    highlightAll: true,
+    findPrevious: direction === "prev",
+  });
 }
 
-// -------- Signature ----------
-function openSignatureModal() { el.sigModal.style.display = "flex"; }
-function closeSignatureModal() { el.sigModal.style.display = "none"; }
-function clearSignature() {
-  const c = el.sigCanvas; const ctx = c.getContext("2d");
-  ctx.clearRect(0, 0, c.width, c.height);
-  ctx.fillStyle = "#ffffff"; ctx.fillRect(0,0,c.width,c.height);
+/* ------------------------------------------------------------------ */
+/* Signature                                                          */
+/* ------------------------------------------------------------------ */
+
+function openSignatureModal() {
+  openModal("sig-modal");
 }
+
+function closeSignatureModal() {
+  closeModal("sig-modal");
+}
+
+function clearSignature() {
+  const c = el.sigCanvas;
+  const ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, c.width, c.height);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, c.width, c.height);
+}
+
 function initSignaturePad() {
   const canvas = el.sigCanvas;
   const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#ffffff"; ctx.fillRect(0,0,canvas.width,canvas.height);
-  ctx.strokeStyle = "#111827"; ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  if (!ctx) return;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.strokeStyle = "#111827";
+  ctx.lineWidth = 3;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
   let drawing = false;
-  const pos = (e) => {
-    const r = canvas.getBoundingClientRect();
-    const p = e.touches ? e.touches[0] : e;
-    return { x: (p.clientX - r.left) * (canvas.width / r.width), y: (p.clientY - r.top) * (canvas.height / r.height) };
+
+  const pos = (event) => {
+    const rect = canvas.getBoundingClientRect();
+    const point = event.touches ? event.touches[0] : event;
+    const scaleX = rect.width ? canvas.width / rect.width : 1;
+    const scaleY = rect.height ? canvas.height / rect.height : 1;
+    return {
+      x: (point.clientX - rect.left) * scaleX,
+      y: (point.clientY - rect.top) * scaleY,
+    };
   };
-  const start = (e) => { drawing = true; const p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); e.preventDefault(); };
-  const move = (e) => { if (!drawing) return; const p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); e.preventDefault(); };
-  const end = () => { drawing = false; };
-  canvas.addEventListener("mousedown", start); canvas.addEventListener("mousemove", move); window.addEventListener("mouseup", end);
-  canvas.addEventListener("touchstart", start, {passive:false}); canvas.addEventListener("touchmove", move, {passive:false}); window.addEventListener("touchend", end);
+  const start = (event) => {
+    drawing = true;
+    const point = pos(event);
+    ctx.beginPath();
+    ctx.moveTo(point.x, point.y);
+    event.preventDefault();
+  };
+  const move = (event) => {
+    if (!drawing) return;
+    const point = pos(event);
+    ctx.lineTo(point.x, point.y);
+    ctx.stroke();
+    event.preventDefault();
+  };
+  const end = () => {
+    drawing = false;
+  };
+
+  canvas.addEventListener("mousedown", start);
+  canvas.addEventListener("mousemove", move);
+  window.addEventListener("mouseup", end);
+  canvas.addEventListener("touchstart", start, { passive: false });
+  canvas.addEventListener("touchmove", move, { passive: false });
+  window.addEventListener("touchend", end);
 }
 
 async function insertSignature() {
   try {
     const dataUrl = el.sigCanvas.toDataURL("image/png");
     state.pendingSignatureDataUrl = dataUrl;
-    // Switch to stamp editor and load image
-    pdfViewer.annotationEditorMode = { mode: AnnotationEditorType.STAMP };
-    // Try to set image for stamp editor (pdf.js supports this in modern builds)
-    const ui = pdfViewer.annotationEditorUIManager;
-    if (ui && typeof ui.addEditor === "function") {
-      // fallback: user clicks to place; we also try programmatic
-    }
-    // Best-effort: dispatch paste-like image by using clipboard API not available; 
-    // so we use the editor's image adding path if present
-    if (ui && typeof ui.setSelected === "function" && ui._stampImageFile) {
-      // ignore
-    }
-    // Use built-in stamp "add or get from clipboard" is not accessible; 
-    // So place by creating an ImageBitmap and using annotation storage API is complex.
-    // Practical approach: copy dataURL to clipboard as image and instruct user to paste/click.
-    // Instead we implement a simple overlay placement:
+    setEditorMode(AnnotationEditorType.STAMP);
     await placeSignatureOnCurrentPage(dataUrl);
     closeSignatureModal();
-    setStatus("Signature inserted (drag/resize in editor if supported)");
+    setStatus("Signature copied — paste it onto the page (Ctrl+V)");
+    toast("Signature ready — paste it on the page");
     setActiveTool("select");
   } catch (err) {
-    console.error(err);
-    alert("Could not insert signature.\n\n" + (err && err.message ? err.message : err));
+    const message = err && err.message ? err.message : String(err);
+    setStatus(`Could not insert signature: ${message}`);
+    toast(`Could not insert the signature: ${message}`);
   }
 }
 
 async function placeSignatureOnCurrentPage(dataUrl) {
-  // Convert to Image and draw onto a stamp annotation via editor layer by simulating paste
   const res = await fetch(dataUrl);
   const blob = await res.blob();
   const file = new File([blob], "signature.png", { type: "image/png" });
 
-  const ui = pdfViewer.annotationEditorUIManager;
-  // pdf.js v4 supports adding stamp editor via load image in some builds
-  if (ui && ui._addEditorFromClipboard) {
-    await ui._addEditorFromClipboard({ items: [{ type: "image/png", getAsFile: () => file }] });
+  const ui = pdfViewer && pdfViewer.annotationEditorUIManager;
+  if (ui && typeof ui._addEditorFromClipboard === "function") {
+    await ui._addEditorFromClipboard({
+      items: [{ type: "image/png", getAsFile: () => file }],
+    });
     return;
   }
-  // Fallback: trigger hidden file input for stamp (not available) -> draw on canvas overlay
-  // As a reliable fallback, render signature onto current page canvas layer as an image annotation using stamp mode
-  if (ui && typeof ui.addNewEditorOfType === "function") {
-    // not public in this build
-  }
-  // Last fallback: open a temporary image in new tab? No. Instead place via annotation editor command
-  // We'll use clipboard write if permitted
-  try {
-    const item = new ClipboardItem({ "image/png": blob });
-    await navigator.clipboard.write([item]);
-    alert("Signature copied. Click on the PDF page and press Ctrl+V to place it.");
-  } catch (_) {
-    // Final fallback: download signature and user can use stamp tool
-    const a = document.createElement("a");
-    a.href = dataUrl; a.download = "signature.png"; a.click();
-    alert("Signature saved as image. Use a stamp/image workflow to place it. (Clipboard not available.)");
-  }
+
+  // Reliable fallback: put the drawn signature on the clipboard so the pdf.js
+  // stamp editor can paste it into the page.
+  const item = new ClipboardItem({ "image/png": blob });
+  await navigator.clipboard.write([item]);
 }
 
-// -------- Font / Unicode --------
+/* ------------------------------------------------------------------ */
+/* Fonts (Unicode + Bijoy)                                            */
+/* ------------------------------------------------------------------ */
+
 function fontFamilyFor(font) {
-  // Include both Unicode and Bijoy legacy fonts as fallbacks.
-  const bijoy = "\"SutonnyMJ\",\"SutonnyOMJ\",\"SutonnySushreeMJ\",\"TonnyBanglaMJ\"";
-  const unicode = "\"Nirmala UI\",\"Vrinda\",\"Noto Sans Bengali\",\"Kalpurush\",\"SolaimanLipi\",\"Siyam Rupali\"";
+  const bijoy =
+    "\"SutonnyMJ\",\"SutonnyOMJ\",\"SutonnySushreeMJ\",\"TonnyBanglaMJ\"";
+  const unicode =
+    "\"Nirmala UI\",\"Vrinda\",\"Noto Sans Bengali\",\"Kalpurush\",\"SolaimanLipi\",\"Siyam Rupali\"";
   return `"${font}",${unicode},${bijoy},"Segoe UI","Arial",sans-serif`;
 }
 
-function applySelectedFont() {
+function applySelectedFont(quiet) {
   const font = (el.fontSelect && el.fontSelect.value) || "Nirmala UI";
-  document.documentElement.style.setProperty("--pf-editor-font", font);
   const family = fontFamilyFor(font);
+  document.documentElement.style.setProperty("--pf-editor-font", font);
 
-  // Try to update pdf.js editor params (best-effort; depends on build support)
-  try { eventBus?.dispatch("switchannotationeditorparams", { type: 1, value: font }); } catch (_) { /* best effort */ }
-  try { eventBus?.dispatch("switchannotationeditorparams", { type: 1, value: family }); } catch (_) { /* best effort */ }
+  try {
+    eventBus.dispatch("switchannotationeditorparams", { type: 1, value: family });
+  } catch (_) {
+    /* older pdf.js builds ignore editor params */
+  }
 
-  // Apply to existing free text editors
-  document.querySelectorAll(".freeTextEditor, .freeTextEditor .internal, .annotationEditorLayer .freeTextEditor").forEach(n => {
-    n.style.fontFamily = family;
-  });
-
-  // For future editors, keep a style tag updated
   let style = document.getElementById("pf-font-style");
-  if (!style) { style = document.createElement("style"); style.id = "pf-font-style"; document.head.appendChild(style); }
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "pf-font-style";
+    document.head.appendChild(style);
+  }
   style.textContent = `
     .annotationEditorLayer .freeTextEditor,
     .annotationEditorLayer .freeTextEditor .internal,
@@ -334,114 +825,1367 @@ function applySelectedFont() {
     }
   `;
 
-  setStatus("Font: " + font + " (Unicode + Bijoy supported)");
+  if (!quiet) setStatus(`Font: ${font} (Unicode + Bijoy supported)`);
 }
 
-// -------- Bind UI --------
+/* ------------------------------------------------------------------ */
+/* Structural editing                                                 */
+/* ------------------------------------------------------------------ */
+
+async function applyStructuralOp(label, producer, options = {}) {
+  if (!state.pdfDoc) {
+    toast("Open a PDF first.");
+    return false;
+  }
+  const page = pdfViewer ? pdfViewer.currentPageNumber : 1;
+  showBusy(label);
+  try {
+    const before = await getWorkingBytes();
+    const after = await producer(before);
+    const bytes = toBytes(after);
+    if (!bytes || !bytes.byteLength) throw new Error("The edit produced no data.");
+    const ok = await loadPdfFromArrayBuffer(bytes, state.fileName, state.filePath, {
+      page: options.page || page,
+    });
+    if (!ok) return false;
+    markDirty(true);
+    updateUi();
+    setStatus(`${label.replace(/…$/, "")} — done`);
+    toast(options.doneMessage || "Page updated");
+    return true;
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err);
+    setStatus(`${label.replace(/…$/, "")} failed: ${message}`);
+    toast(`Could not update the PDF: ${message}`);
+    return false;
+  } finally {
+    hideBusy();
+  }
+}
+
+async function combinePdfs() {
+  if (!state.pdfDoc) return;
+  const result = await choosePdfFiles({ multiple: true });
+  if (!result || result.canceled || !result.filePaths || !result.filePaths.length) return;
+
+  const api = window.puthiflowApi;
+  showBusy("Reading PDFs…");
+  try {
+    const extras = [];
+    for (const filePath of result.filePaths) {
+      const data = await api.readFileBuffer(filePath);
+      extras.push(bytesFromIpc(data));
+    }
+    hideBusy();
+    await applyStructuralOp(
+      "Combining PDFs…",
+      (base) => mergePdfs(base, extras),
+      { doneMessage: `Combined ${extras.length} PDF(s)` }
+    );
+  } catch (err) {
+    hideBusy();
+    const message = err && err.message ? err.message : String(err);
+    setStatus(`Combine failed: ${message}`);
+    toast(`Could not combine PDFs: ${message}`);
+  }
+}
+
+async function insertPages() {
+  if (!state.pdfDoc) return;
+  const position = await showChoiceModal({
+    title: "Insert pages",
+    message: "Choose where the pages of the selected PDF should go.",
+    options: [
+      { value: "after", label: "After the current page", checked: true },
+      { value: "before", label: "Before the current page" },
+      { value: "end", label: "At the end of the document" },
+    ],
+    confirmLabel: "Choose PDF…",
+  });
+  if (!position) return;
+
+  const result = await choosePdfFiles();
+  if (!result || result.canceled || !result.filePaths || !result.filePaths[0]) return;
+
+  showBusy("Reading PDF…");
+  let inserted;
+  try {
+    const data = await window.puthiflowApi.readFileBuffer(result.filePaths[0]);
+    inserted = bytesFromIpc(data);
+  } catch (err) {
+    hideBusy();
+    toast(`Could not read the PDF: ${err.message || err}`);
+    return;
+  }
+  hideBusy();
+
+  const current = pdfViewer ? pdfViewer.currentPageNumber : 1;
+  const total = pdfViewer ? pdfViewer.pagesCount : 1;
+  const index =
+    position === "before" ? current - 1 : position === "end" ? total : current;
+
+  await applyStructuralOp(
+    "Inserting pages…",
+    (base) => insertPdfPages(base, inserted, index),
+    { page: position === "end" ? total + 1 : current }
+  );
+}
+
+async function replaceCurrentPage() {
+  if (!state.pdfDoc) return;
+  const confirmed = await showChoiceModal({
+    title: "Replace current page",
+    message:
+      "The first page of the PDF you select will replace the page you are viewing. This stays in memory until you save.",
+    options: [],
+    confirmLabel: "Choose PDF…",
+  });
+  if (!confirmed) return;
+
+  const result = await choosePdfFiles();
+  if (!result || result.canceled || !result.filePaths || !result.filePaths[0]) return;
+
+  showBusy("Reading PDF…");
+  let replacement;
+  try {
+    const data = await window.puthiflowApi.readFileBuffer(result.filePaths[0]);
+    replacement = bytesFromIpc(data);
+  } catch (err) {
+    hideBusy();
+    toast(`Could not read the PDF: ${err.message || err}`);
+    return;
+  }
+  hideBusy();
+
+  const index = (pdfViewer ? pdfViewer.currentPageNumber : 1) - 1;
+  await applyStructuralOp(
+    "Replacing page…",
+    (base) => replacePage(base, index, replacement),
+    { doneMessage: `Page ${index + 1} replaced` }
+  );
+}
+
+async function deleteCurrentPage() {
+  if (!state.pdfDoc) return;
+  const pageNumber = pdfViewer ? pdfViewer.currentPageNumber : 1;
+  const total = pdfViewer ? pdfViewer.pagesCount : 0;
+  if (total <= 1) {
+    toast("A PDF must keep at least one page.");
+    return;
+  }
+  const confirmed = await showChoiceModal({
+    title: `Delete page ${pageNumber}?`,
+    message: `Page ${pageNumber} of ${total} will be removed. The file on disk is untouched until you save.`,
+    options: [],
+    confirmLabel: "Delete page",
+    danger: true,
+  });
+  if (!confirmed) return;
+
+  await applyStructuralOp(
+    "Deleting page…",
+    (base) => deletePage(base, pageNumber - 1),
+    { page: Math.min(pageNumber, total - 1), doneMessage: `Page ${pageNumber} deleted` }
+  );
+}
+
+async function rotateCurrentPage() {
+  if (!state.pdfDoc) return;
+  const pageNumber = pdfViewer ? pdfViewer.currentPageNumber : 1;
+  await applyStructuralOp(
+    "Rotating page…",
+    (base) => rotatePage(base, pageNumber - 1, 90),
+    { page: pageNumber, doneMessage: `Page ${pageNumber} rotated` }
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Image export                                                       */
+/* ------------------------------------------------------------------ */
+
+function canvasToPngBytes(canvas) {
+  return new Promise((resolve, reject) => {
+    if (typeof canvas.toBlob === "function") {
+      canvas.toBlob(async (blob) => {
+        if (!blob) {
+          reject(new Error("The page could not be converted to an image."));
+          return;
+        }
+        resolve(new Uint8Array(await blob.arrayBuffer()));
+      }, "image/png");
+      return;
+    }
+    try {
+      const dataUrl = canvas.toDataURL("image/png");
+      const base64 = dataUrl.split(",")[1] || "";
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      resolve(bytes);
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+async function renderPageToCanvas(pageNumber, scale = 2) {
+  const page = await state.pdfDoc.getPage(pageNumber);
+  const viewport = page.getViewport({ scale });
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.ceil(viewport.width));
+  canvas.height = Math.max(1, Math.ceil(viewport.height));
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Canvas is not available.");
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: context, viewport }).promise;
+  return canvas;
+}
+
+async function exportCurrentPageImage() {
+  if (!state.pdfDoc) return;
+  if (!window.puthiflowApi || !window.puthiflowApi.saveImage) {
+    toast("Image export is not available.");
+    return;
+  }
+  const pageNumber = pdfViewer ? pdfViewer.currentPageNumber : 1;
+  showBusy(`Rendering page ${pageNumber}…`);
+  try {
+    const canvas = await renderPageToCanvas(pageNumber, 2);
+    const bytes = await canvasToPngBytes(canvas);
+    const result = await window.puthiflowApi.saveImage(
+      `${baseName()}-page-${pageNumber}.png`,
+      bytes
+    );
+    if (result && !result.canceled) {
+      setStatus(`Exported: ${result.filePath}`);
+      toast(`Saved ${result.filePath}`);
+    } else {
+      setStatus("Export canceled");
+    }
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err);
+    setStatus(`Export failed: ${message}`);
+    toast(`Export failed: ${message}`);
+  } finally {
+    hideBusy();
+  }
+}
+
+async function exportAllPagesImages() {
+  if (!state.pdfDoc) return;
+  const api = window.puthiflowApi;
+  if (!api || !api.chooseDirectory || !api.saveImages) {
+    toast("Image export is not available.");
+    return;
+  }
+  const total = state.pdfDoc.numPages;
+  if (total > MAX_BULK_EXPORT_PAGES) {
+    const proceed = await showChoiceModal({
+      title: "Export every page?",
+      message: `This document has ${total} pages. Exporting all of them as PNG may take a while and use significant disk space.`,
+      options: [],
+      confirmLabel: "Continue",
+    });
+    if (!proceed) return;
+  }
+
+  const folderResult = await api.chooseDirectory();
+  if (!folderResult || folderResult.canceled || !folderResult.folder) return;
+
+  showBusy("Exporting pages…");
+  try {
+    const images = [];
+    for (let pageNumber = 1; pageNumber <= total; pageNumber += 1) {
+      if (el.loadingText) {
+        el.loadingText.textContent = `Rendering page ${pageNumber} of ${total}…`;
+      }
+      const canvas = await renderPageToCanvas(pageNumber, 2);
+      images.push({
+        name: `${baseName()}-page-${String(pageNumber).padStart(3, "0")}.png`,
+        bytes: await canvasToPngBytes(canvas),
+      });
+    }
+    const saved = await api.saveImages(folderResult.folder, images);
+    const count = saved && saved.files ? saved.files.length : images.length;
+    setStatus(`Exported ${count} page(s) to ${folderResult.folder}`);
+    toast(`Exported ${count} page image(s)`);
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err);
+    setStatus(`Export failed: ${message}`);
+    toast(`Export failed: ${message}`);
+  } finally {
+    hideBusy();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Image stamps                                                       */
+/* ------------------------------------------------------------------ */
+
+/* ------------------------------------------------------------------ */
+/* Images → PDF                                                       */
+/* ------------------------------------------------------------------ */
+
+/** Byte sniffing, so a .jpg that is really a PNG still embeds correctly. */
+function sniffImageType(bytes) {
+  if (!bytes || bytes.length < 4) return null;
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return "image/png";
+  }
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  return null;
+}
+
+function fileLabel(filePath) {
+  return String(filePath || "").split(/[\\/]/).pop() || "image";
+}
+
+function withoutExtension(name) {
+  return String(name || "").replace(/\.[^.]+$/, "") || "images";
+}
+
+/** Decodes any browser-supported image into a canvas (flattened onto white). */
+async function drawImageBytesToCanvas(bytes) {
+  const blob = new Blob([bytes]);
+  const canvas = document.createElement("canvas");
+  let source = null;
+  let objectUrl = null;
+  try {
+    if (typeof createImageBitmap === "function") {
+      try {
+        source = await createImageBitmap(blob);
+      } catch (_) {
+        source = null;
+      }
+    }
+    if (!source) {
+      objectUrl = URL.createObjectURL(blob);
+      source = await new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => reject(new Error("the image data could not be decoded"));
+        image.src = objectUrl;
+      });
+    }
+    const width = source.width || source.naturalWidth || 0;
+    const height = source.height || source.naturalHeight || 0;
+    if (!width || !height) throw new Error("the image has no visible area");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Canvas is not available.");
+    // Transparent PNG/WebP would otherwise turn black inside the PDF.
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, width, height);
+    context.drawImage(source, 0, 0);
+    return canvas;
+  } finally {
+    if (source && typeof source.close === "function") source.close();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
+
+/**
+ * Turns one source image into something pdf-lib can embed: PNG/JPEG pass
+ * through untouched, everything else (WebP, GIF, BMP, AVIF) becomes PNG.
+ */
+async function prepareImageEntry(bytes, name) {
+  const nativeType = sniffImageType(bytes);
+  if (nativeType) return { bytes, mimeType: nativeType, name };
+  try {
+    const canvas = await drawImageBytesToCanvas(bytes);
+    return { bytes: await canvasToPngBytes(canvas), mimeType: "image/png", name };
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err);
+    throw new Error(`${name}: ${message}`);
+  }
+}
+
+/** Loads finished PDF bytes as a new, unsaved document. */
+async function showConvertedPdf(pdfBytes, docName, imageCount) {
+  const ok = await loadPdfFromArrayBuffer(toBytes(pdfBytes), docName, null);
+  if (!ok) return false;
+  markDirty(true);
+  const label = `Converted ${imageCount} image${imageCount === 1 ? "" : "s"}`;
+  setStatus(`${label} — save to keep the PDF`);
+  toast(`${label}. Use Save to keep it.`);
+  return true;
+}
+
+async function openImagesAsPdf(filePaths) {
+  const api = window.puthiflowApi;
+  const picked = (filePaths || []).filter(Boolean);
+  if (!picked.length) return false;
+  if (!api || !api.readImageBuffer) {
+    toast("Image import is not available in this build.");
+    return false;
+  }
+
+  const unsupported = picked.find((path) => UNSUPPORTED_IMAGE_RE.test(String(path)));
+  if (unsupported) {
+    const message = `${fileLabel(unsupported)} is a format PuthiFlow cannot decode. Save it as JPG or PNG first.`;
+    setStatus(message);
+    toast(message);
+    return false;
+  }
+
+  showBusy(picked.length > 1 ? `Converting ${picked.length} images…` : "Converting image…");
+  try {
+    const images = [];
+    for (const filePath of picked) {
+      const data = await api.readImageBuffer(filePath);
+      const bytes = bytesFromIpc(data);
+      const name = (data && data.name) || fileLabel(filePath);
+      images.push(await prepareImageEntry(bytes, name));
+    }
+    setBusyText("Building the PDF…");
+    const pdfBytes = await imagesToPdf(images);
+    return await showConvertedPdf(
+      pdfBytes,
+      `${withoutExtension(fileLabel(picked[0]))}.pdf`,
+      images.length
+    );
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err);
+    setStatus(`Image import failed: ${message}`);
+    toast(`Could not convert the image: ${message}`);
+    return false;
+  } finally {
+    hideBusy();
+  }
+}
+
+/**
+ * Combines a mixed Windows selection into one document: PDFs are merged and
+ * images are converted first. Nothing is written to disk — the result opens as
+ * an unsaved document so Save still asks where to put it.
+ */
+async function combineSelection(filePaths) {
+  const api = window.puthiflowApi;
+  const selected = (filePaths || []).filter(Boolean);
+  if (!selected.length) return false;
+
+  // "Combine into one PDF" is registered on every file type; anything that is
+  // neither a PDF nor a supported image in the selection is simply ignored.
+  const images = selected.filter((filePath) => IMAGE_FILE_RE.test(String(filePath)));
+  const pdfs = selected.filter((filePath) => PDF_FILE_RE.test(String(filePath)));
+
+  if (!images.length && !pdfs.length) {
+    const message = "Nothing in the selection can become a PDF. Choose PDFs or supported images.";
+    setStatus(message);
+    toast(message);
+    return false;
+  }
+  if (!pdfs.length) return openImagesAsPdf(images);
+  if (!api || !api.readFileBuffer) {
+    toast("File access is not available.");
+    return false;
+  }
+
+  const files = [...pdfs, ...images];
+  showBusy(`Combining ${files.length} files…`);
+  try {
+    const parts = [];
+    for (const filePath of pdfs) {
+      const data = await api.readFileBuffer(filePath);
+      parts.push(bytesFromIpc(data));
+    }
+    if (images.length) {
+      setBusyText("Converting images…");
+      const entries = [];
+      for (const filePath of images) {
+        const data = await api.readImageBuffer(filePath);
+        const name = (data && data.name) || fileLabel(filePath);
+        entries.push(await prepareImageEntry(bytesFromIpc(data), name));
+      }
+      parts.push(await imagesToPdf(entries));
+    }
+
+    setBusyText("Combining into one PDF…");
+    const merged = parts.length === 1 ? parts[0] : await mergePdfs(parts[0], parts.slice(1));
+    const ok = await loadPdfFromArrayBuffer(toBytes(merged), "combined.pdf", null);
+    if (!ok) return false;
+    markDirty(true);
+    const label = `Combined ${files.length} files`;
+    setStatus(`${label} — save to keep the PDF`);
+    toast(`${label}. Use Save to keep it.`);
+    return true;
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err);
+    setStatus(`Combine failed: ${message}`);
+    toast(`Could not combine the selection: ${message}`);
+    return false;
+  } finally {
+    hideBusy();
+  }
+}
+
+/**
+ * Entry point for everything Windows hands over: an Explorer verb, "Open with",
+ * a drag onto the exe or a second launch of the app.
+ */
+async function handleOsLaunch(launch) {
+  if (!launch) return false;
+  const files = Array.isArray(launch.files)
+    ? launch.files.filter(Boolean)
+    : launch.filePath
+      ? [launch.filePath]
+      : [];
+  if (!files.length) return false;
+
+  const mode = launch.mode || "open";
+  const images = files.filter((filePath) => IMAGE_FILE_RE.test(String(filePath)));
+
+  if (mode === "convert") {
+    return images.length ? openImagesAsPdf(images) : openPath(files[0]);
+  }
+  if (mode === "combine") {
+    return combineSelection(files);
+  }
+  if (files.length === 1) {
+    return openPath(files[0]);
+  }
+  if (images.length === files.length) {
+    return openImagesAsPdf(images);
+  }
+
+  const opened = await openPath(files[0]);
+  if (opened) {
+    toast(`${files.length} files were selected — opened the first. Use "Combine into one PDF" to merge them.`);
+  }
+  return opened;
+}
+
+/** Drag-and-drop / file-input path: bytes arrive as File objects, not paths. */
+async function convertDroppedImages(files) {
+  const list = Array.from(files || []).filter(Boolean);
+  if (!list.length) return false;
+  showBusy(list.length > 1 ? `Converting ${list.length} images…` : "Converting image…");
+  try {
+    const images = [];
+    for (const file of list) {
+      if (!IMAGE_FILE_RE.test(file.name)) {
+        toast(`${file.name} is not a supported image.`);
+        continue;
+      }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      images.push(await prepareImageEntry(bytes, file.name));
+    }
+    if (!images.length) {
+      setStatus("No supported images were selected.");
+      return false;
+    }
+    setBusyText("Building the PDF…");
+    const pdfBytes = await imagesToPdf(images);
+    return await showConvertedPdf(
+      pdfBytes,
+      `${withoutExtension(list[0].name)}.pdf`,
+      images.length
+    );
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err);
+    setStatus(`Image import failed: ${message}`);
+    toast(`Could not convert the image: ${message}`);
+    return false;
+  } finally {
+    hideBusy();
+  }
+}
+
+async function convertImagesToPdf() {
+  const api = window.puthiflowApi;
+  closeAllMenus();
+  if (!api || !api.openFileDialog) {
+    el.imagePicker.value = "";
+    el.imagePicker.click();
+    return;
+  }
+  const result = await api.openFileDialog({
+    properties: ["openFile", "multiSelections"],
+    filters: [{ name: "Images", extensions: IMAGE_EXTENSIONS }],
+  });
+  if (!result || result.canceled || !result.filePaths || !result.filePaths.length) return;
+  await openImagesAsPdf(result.filePaths);
+}
+
+function pickImageFile() {
+  return new Promise((resolve) => {
+    const input = el.imagePicker;
+    if (!input) {
+      resolve(null);
+      return;
+    }
+    input.value = "";
+    const done = (file) => {
+      input.removeEventListener("change", onChange);
+      resolve(file || null);
+    };
+    const onChange = () => done(input.files && input.files[0]);
+    input.addEventListener("change", onChange);
+    input.click();
+  });
+}
+
+/**
+ * Asks for a stamp image. Any supported image format works: PNG/JPEG embed
+ * directly, WebP/GIF/BMP/AVIF are converted to PNG first.
+ */
+async function startImageStamp() {
+  if (!state.pdfDoc) return;
+  closeAllMenus();
+  const api = window.puthiflowApi;
+
+  let entry = null;
+  let busy = false;
+  try {
+    if (api && api.openFileDialog && api.readImageBuffer) {
+      const result = await api.openFileDialog({
+        properties: ["openFile"],
+        filters: [{ name: "Images", extensions: IMAGE_EXTENSIONS }],
+      });
+      if (!result || result.canceled || !result.filePaths || !result.filePaths[0]) return;
+      showBusy("Reading image…");
+      busy = true;
+      const data = await api.readImageBuffer(result.filePaths[0]);
+      entry = await prepareImageEntry(bytesFromIpc(data), fileLabel(result.filePaths[0]));
+    } else {
+      const file = await pickImageFile();
+      if (!file) return;
+      showBusy("Reading image…");
+      busy = true;
+      entry = await prepareImageEntry(new Uint8Array(await file.arrayBuffer()), file.name);
+    }
+  } catch (err) {
+    if (busy) hideBusy();
+    const message = err && err.message ? err.message : String(err);
+    setStatus(`Could not read the image: ${message}`);
+    toast(`Could not read the image: ${message}`);
+    return;
+  }
+  if (busy) hideBusy();
+
+  state.pendingStampBytes = entry.bytes;
+  state.pendingStampType = entry.mimeType;
+  if (el.viewerContainer) el.viewerContainer.classList.add("stamp-mode");
+  setStatus("Click on the page where the image should be placed (Esc to cancel).");
+  toast("Click a page to place the image");
+}
+
+function cancelImageStamp() {
+  state.pendingStampBytes = null;
+  state.pendingStampType = null;
+  if (el.viewerContainer) el.viewerContainer.classList.remove("stamp-mode");
+  setStatus("Image placement cancelled");
+}
+
+/**
+ * A displayed page may be rotated. Convert a click position measured on the
+ * displayed page into unrotated page fractions (origin top-left) for pdf-lib.
+ */
+function mapRatioForRotation(rotation, xRatio, yRatio) {
+  switch (((Number(rotation) % 360) + 360) % 360) {
+    case 90:
+      return { x: yRatio, y: 1 - xRatio };
+    case 180:
+      return { x: 1 - xRatio, y: 1 - yRatio };
+    case 270:
+      return { x: 1 - yRatio, y: xRatio };
+    default:
+      return { x: xRatio, y: yRatio };
+  }
+}
+
+async function handleStampPlacement(event) {
+  if (!state.pendingStampBytes || !state.pdfDoc) return;
+  const pageElement = event.target && event.target.closest
+    ? event.target.closest(".page")
+    : null;
+  if (!pageElement) return;
+
+  const rect = pageElement.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const xRatio = Math.min(Math.max((event.clientX - rect.left) / rect.width, 0), 1);
+  const yRatio = Math.min(Math.max((event.clientY - rect.top) / rect.height, 0), 1);
+  const pageNumber = Number(pageElement.dataset.pageNumber) || 1;
+
+  let rotation = 0;
+  try {
+    const page = await state.pdfDoc.getPage(pageNumber);
+    rotation = page.rotate || 0;
+  } catch (_) {
+    rotation = 0;
+  }
+  const mapped = mapRatioForRotation(rotation, xRatio, yRatio);
+  const bytes = state.pendingStampBytes;
+  const mimeType = state.pendingStampType || "image/png";
+
+  cancelImageStamp();
+  await applyStructuralOp(
+    "Placing image…",
+    (base) =>
+      addImageStamp({
+        baseBytes: base,
+        pageIndex: pageNumber - 1,
+        imageBytes: bytes,
+        mimeType,
+        xRatio: mapped.x,
+        yRatio: mapped.y,
+        widthRatio: 0.32,
+      }),
+    { page: pageNumber, doneMessage: `Image added to page ${pageNumber}` }
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* In-app updates                                                     */
+/* ------------------------------------------------------------------ */
+
+const UPDATE_TITLES = {
+  idle: "Software update",
+  disabled: "Updates unavailable",
+  checking: "Checking for updates",
+  available: "Update available",
+  downloading: "Downloading update",
+  downloaded: "Ready to install",
+  "up-to-date": "PuthiFlow is up to date",
+  error: "Update error",
+};
+
+function openUpdatePanel() {
+  updatePanelState.panelOpen = true;
+  updatePanelState.dismissed = false;
+  if (el.updatePanel) el.updatePanel.classList.add("open");
+  if (el.btnUpdate) el.btnUpdate.setAttribute("aria-expanded", "true");
+}
+
+function closeUpdatePanel({ dismissed = true } = {}) {
+  updatePanelState.panelOpen = false;
+  updatePanelState.dismissed = dismissed;
+  if (el.updatePanel) el.updatePanel.classList.remove("open");
+  if (el.btnUpdate) el.btnUpdate.setAttribute("aria-expanded", "false");
+}
+
+function updateActionFor(status) {
+  switch (status) {
+    case "available":
+      return { label: "Download update", disabled: false };
+    case "downloading":
+      return { label: "Downloading…", disabled: true };
+    case "downloaded":
+      return { label: "Restart & install", disabled: false };
+    case "checking":
+      return { label: "Checking…", disabled: true };
+    case "error":
+      return { label: "Retry", disabled: false };
+    case "disabled":
+      return { label: "Close", disabled: false };
+    default:
+      return { label: "Check now", disabled: false };
+  }
+}
+
+function renderUpdateState(next) {
+  if (!next || typeof next !== "object") return;
+  const previousStatus = updatePanelState.status;
+  updatePanelState.status = next.status || "idle";
+  updatePanelState.percent = Number(next.percent) || 0;
+  updatePanelState.currentVersion = next.currentVersion || updatePanelState.currentVersion;
+
+  if (el.updateVersion && updatePanelState.currentVersion) {
+    el.updateVersion.textContent = `v${updatePanelState.currentVersion}`;
+  }
+  if (el.updateDot) {
+    el.updateDot.hidden = !["available", "downloaded"].includes(updatePanelState.status);
+  }
+  if (el.updateTitle) {
+    el.updateTitle.textContent = UPDATE_TITLES[updatePanelState.status] || "Software update";
+  }
+  if (el.updateMessage) {
+    el.updateMessage.textContent =
+      next.message || "Ready to check for updates.";
+  }
+  if (el.updateError) {
+    const showError = updatePanelState.status === "error" && next.error;
+    el.updateError.hidden = !showError;
+    el.updateError.textContent = showError ? next.error : "";
+  }
+
+  const showProgress = ["downloading", "downloaded"].includes(updatePanelState.status);
+  if (el.updateProgress) el.updateProgress.hidden = !showProgress;
+  if (showProgress) {
+    const percent = updatePanelState.status === "downloaded" ? 100 : updatePanelState.percent;
+    if (el.updateFill) {
+      el.updateFill.classList.toggle("indeterminate", percent <= 0);
+      el.updateFill.style.width = `${Math.min(Math.max(percent, 0), 100)}%`;
+    }
+    if (el.updatePercent) {
+      el.updatePercent.textContent = `${Math.round(percent)}%`;
+    }
+  }
+
+  const action = updateActionFor(updatePanelState.status);
+  if (el.updateAction) {
+    el.updateAction.textContent = action.label;
+    el.updateAction.disabled = action.disabled;
+  }
+
+  // Auto-open for states the user must react to, but never re-open after a
+  // deliberate dismissal.
+  const autoShow = ["available", "downloading", "downloaded", "error", "checking"];
+  if (
+    autoShow.includes(updatePanelState.status) ||
+    updatePanelState.panelOpen ||
+    (updatePanelState.status !== previousStatus && updatePanelState.panelOpen)
+  ) {
+    if (!updatePanelState.dismissed || updatePanelState.panelOpen) openUpdatePanel();
+  }
+
+  if (updatePanelState.status === "up-to-date" && updatePanelState.panelOpen) {
+    // Let the "you are up to date" confirmation fade out on its own.
+    clearTimeout(updatePanelState.hideTimer);
+    updatePanelState.hideTimer = setTimeout(() => {
+      if (updatePanelState.status === "up-to-date") closeUpdatePanel({ dismissed: false });
+    }, 6500);
+  }
+}
+
+async function checkForUpdates() {
+  const api = window.puthiflowApi;
+  if (!api || !api.checkForUpdates) {
+    toast("Updates are not available in this build.");
+    return;
+  }
+  openUpdatePanel();
+  try {
+    const state = await api.checkForUpdates();
+    renderUpdateState(state);
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err);
+    renderUpdateState({
+      status: "error",
+      message: "Could not check for updates.",
+      error: message,
+      currentVersion: updatePanelState.currentVersion,
+    });
+  }
+}
+
+async function handleUpdateAction() {
+  const api = window.puthiflowApi;
+  if (!api) return;
+  const status = updatePanelState.status;
+  try {
+    if (status === "available") {
+      renderUpdateState({
+        status: "downloading",
+        percent: 0,
+        message: "Starting download…",
+        currentVersion: updatePanelState.currentVersion,
+      });
+      renderUpdateState(await api.downloadUpdate());
+    } else if (status === "downloaded") {
+      if (el.updateAction) el.updateAction.disabled = true;
+      if (el.updateMessage) {
+        el.updateMessage.textContent = "Restarting PuthiFlow to install the update…";
+      }
+      renderUpdateState(await api.installUpdate());
+    } else if (status === "disabled") {
+      closeUpdatePanel();
+    } else {
+      await checkForUpdates();
+    }
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err);
+    renderUpdateState({
+      status: "error",
+      message: "The update action failed.",
+      error: message,
+      currentVersion: updatePanelState.currentVersion,
+    });
+  }
+}
+
+async function initUpdater() {
+  const api = window.puthiflowApi;
+  if (!api || !api.getUpdateStatus) return;
+  if (api.onUpdateEvent) api.onUpdateEvent((state) => renderUpdateState(state));
+  try {
+    renderUpdateState(await api.getUpdateStatus());
+  } catch (err) {
+    console.warn("Could not read the update status:", err);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* UI wiring                                                          */
+/* ------------------------------------------------------------------ */
+
+function closeSidebar() {
+  const app = $("app");
+  if (app) app.classList.remove("sidebar-open");
+  if (el.btnSidebar) el.btnSidebar.setAttribute("aria-expanded", "false");
+}
+
+function toggleSidebar() {
+  const app = $("app");
+  if (!app) return;
+  const open = app.classList.toggle("sidebar-open");
+  if (el.btnSidebar) el.btnSidebar.setAttribute("aria-expanded", String(open));
+}
+
+function togglePagesMenu(force) {
+  if (!el.pagesMenu || !el.btnPages) return;
+  const open =
+    force === undefined ? !el.pagesMenu.classList.contains("open") : Boolean(force);
+  el.pagesMenu.classList.toggle("open", open);
+  el.btnPages.setAttribute("aria-expanded", String(open));
+}
+
+function on(id, eventName, handler) {
+  const node = $(id);
+  if (node) node.addEventListener(eventName, handler);
+  return node;
+}
+
 function bindUi() {
   el.viewerContainer = $("viewerContainer");
   el.emptyState = $("empty-state");
   el.filePicker = $("file-picker");
+  el.imagePicker = $("image-picker");
   el.fileName = $("file-name");
   el.pageCurrent = $("page-current");
   el.pageTotal = $("page-total");
   el.pageIndicator = $("page-indicator");
+  el.pageInput = $("page-input");
   el.zoomLabel = $("zoom-label");
   el.statusText = $("status-text");
   el.searchInput = $("search-input");
   el.searchCount = $("search-count");
   el.fontSelect = $("font-select");
+  el.loading = $("loading");
+  el.loadingText = $("loading-text");
+  el.toast = $("toast");
+  el.btnUpdate = $("btn-update");
+  el.updateVersion = $("update-version");
+  el.updateDot = $("update-dot");
+  el.updatePanel = $("update-panel");
+  el.updateTitle = $("update-title");
+  el.updateMessage = $("update-message");
+  el.updateProgress = $("update-progress");
+  el.updateFill = $("update-fill");
+  el.updatePercent = $("update-percent");
+  el.updateError = $("update-error");
+  el.updateAction = $("update-action");
+  el.updateLater = $("update-later");
+  el.updateClose = $("update-close");
 
-  el.btnOpen = $("btn-open"); el.btnOpenEmpty = $("btn-open-empty"); el.navOpen = $("nav-open"); el.navSample = $("nav-sample");
-  el.btnSave = $("btn-save"); el.btnPrint = $("btn-print");
-  el.btnPrev = $("btn-prev"); el.btnNext = $("btn-next");
-  el.btnZoomIn = $("btn-zoom-in"); el.btnZoomOut = $("btn-zoom-out"); el.btnFit = $("btn-fit");
-  el.toolSelect = $("tool-select"); el.toolText = $("tool-text"); el.toolDraw = $("tool-draw"); el.toolHighlight = $("tool-highlight"); el.toolSign = $("tool-sign");
-  el.btnSearchPrev = $("btn-search-prev"); el.btnSearchNext = $("btn-search-next");
+  el.btnOpen = $("btn-open");
+  el.btnSave = $("btn-save");
+  el.btnPrint = $("btn-print");
+  el.btnCloseDoc = $("btn-close-doc");
+  el.btnPrev = $("btn-prev");
+  el.btnNext = $("btn-next");
+  el.btnZoomIn = $("btn-zoom-in");
+  el.btnZoomOut = $("btn-zoom-out");
+  el.btnFit = $("btn-fit");
+  el.btnOpenEmpty = $("btn-open-empty");
+  el.btnSampleEmpty = $("btn-sample-empty");
+  el.navOpen = $("nav-open");
+  el.navSample = $("nav-sample");
+  el.btnSidebar = $("btn-sidebar");
+  el.sidebarScrim = $("sidebar-scrim");
+  el.btnPages = $("btn-pages");
+  el.pagesMenu = $("pages-menu");
 
-  el.sigModal = $("sig-modal"); el.sigCanvas = $("sig-canvas"); el.sigClose = $("sig-close"); el.sigClear = $("sig-clear"); el.sigInsert = $("sig-insert");
+  el.menuMerge = $("menu-merge");
+  el.menuInsert = $("menu-insert");
+  el.menuReplace = $("menu-replace");
+  el.menuDelete = $("menu-delete");
+  el.menuRotate = $("menu-rotate");
+  el.menuExportImage = $("menu-export-image");
+  el.menuExportAll = $("menu-export-all");
+  el.menuAddImage = $("menu-add-image");
+  el.menuImagesToPdf = $("menu-images-to-pdf");
 
-  el.btnOpen.addEventListener("click", openFromFilePicker);
-  el.btnOpenEmpty.addEventListener("click", openFromFilePicker);
-  el.navOpen.addEventListener("click", openFromFilePicker);
-  el.navSample.addEventListener("click", openSample);
-  el.filePicker.addEventListener("change", handleFileInputChange);
+  el.sideMerge = $("side-merge");
+  el.sideInsert = $("side-insert");
+  el.sideReplace = $("side-replace");
+  el.sideDelete = $("side-delete");
+  el.sideExport = $("side-export");
+  el.sideImage = $("side-image");
+  el.sideImages = $("side-images");
+  el.sideShell = $("side-shell");
+  el.sideShellLabel = $("side-shell-label");
 
-  el.btnSave.addEventListener("click", savePdf);
-  el.btnPrint.addEventListener("click", doPrint);
-  el.btnPrev.addEventListener("click", onPrev);
-  el.btnNext.addEventListener("click", onNext);
-  el.btnZoomIn.addEventListener("click", zoomIn);
-  el.btnZoomOut.addEventListener("click", zoomOut);
-  el.btnFit.addEventListener("click", fitWidth);
+  el.toolSelect = $("tool-select");
+  el.toolText = $("tool-text");
+  el.toolDraw = $("tool-draw");
+  el.toolHighlight = $("tool-highlight");
+  el.toolSign = $("tool-sign");
+  el.btnSearchPrev = $("btn-search-prev");
+  el.btnSearchNext = $("btn-search-next");
 
-  el.toolSelect.addEventListener("click", () => applyEditorMode("select"));
-  el.toolText.addEventListener("click", () => applyEditorMode("text"));
-  el.toolDraw.addEventListener("click", () => applyEditorMode("draw"));
-  el.toolHighlight.addEventListener("click", () => applyEditorMode("highlight"));
-  el.toolSign.addEventListener("click", () => applyEditorMode("signature"));
+  el.sigModal = $("sig-modal");
+  el.sigCanvas = $("sig-canvas");
+  el.sigClose = $("sig-close");
+  el.sigClear = $("sig-clear");
+  el.sigInsert = $("sig-insert");
 
-  el.fontSelect.addEventListener("change", applySelectedFont);
+  el.choiceModal = $("choice-modal");
+  el.choiceTitle = $("choice-title");
+  el.choiceMessage = $("choice-message");
+  el.choiceOptions = $("choice-options");
+  el.choiceOk = $("choice-ok");
+  el.choiceCancel = $("choice-cancel");
+  el.choiceClose = $("choice-close");
 
-  el.searchInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runSearch(e.shiftKey ? "prev" : "next"); } });
-  el.btnSearchNext.addEventListener("click", () => runSearch("next"));
-  el.btnSearchPrev.addEventListener("click", () => runSearch("prev"));
+  on("btn-open", "click", openFromFilePicker);
+  on("btn-open-empty", "click", openFromFilePicker);
+  on("btn-sample-empty", "click", openSample);
+  on("btn-images-empty", "click", convertImagesToPdf);
+  on("side-shell", "click", toggleShellIntegration);
+  on("nav-open", "click", openFromFilePicker);
+  on("nav-sample", "click", openSample);
+  el.filePicker = el.filePicker || $("file-picker");
+  on("file-picker", "change", handleFileInputChange);
 
-  el.sigClose.addEventListener("click", closeSignatureModal);
-  el.sigClear.addEventListener("click", clearSignature);
-  el.sigInsert.addEventListener("click", insertSignature);
-  el.sigModal.addEventListener("click", (e) => { if (e.target === el.sigModal) closeSignatureModal(); });
-
-  document.addEventListener("keydown", (e) => {
-    if (e.ctrlKey && (e.key === "o" || e.key === "O")) { e.preventDefault(); openFromFilePicker(); }
-    if (e.ctrlKey && (e.key === "s" || e.key === "S")) { e.preventDefault(); savePdf(); }
-    if (e.ctrlKey && (e.key === "f" || e.key === "F")) { e.preventDefault(); el.searchInput.focus(); el.searchInput.select(); }
+  on("btn-save", "click", savePdf);
+  on("btn-print", "click", doPrint);
+  on("btn-prev", "click", onPrev);
+  on("btn-next", "click", onNext);
+  on("btn-zoom-in", "click", zoomIn);
+  on("btn-zoom-out", "click", zoomOut);
+  on("btn-fit", "click", fitWidth);
+  on("btn-close-doc", "click", async () => {
+    await destroyCurrentDocument();
+    showEmpty();
+    updateUi();
+    setStatus("Document closed");
+    toast("Document closed");
   });
+
+  on("btn-sidebar", "click", toggleSidebar);
+  on("sidebar-scrim", "click", closeSidebar);
+
+  on("btn-update", "click", () => {
+    openUpdatePanel();
+    if (["idle", "disabled", "up-to-date"].includes(updatePanelState.status)) {
+      checkForUpdates();
+    }
+  });
+  on("update-close", "click", () => closeUpdatePanel());
+  on("update-later", "click", () => closeUpdatePanel());
+  on("update-action", "click", handleUpdateAction);
+
+  on("btn-pages", "click", (event) => {
+    event.stopPropagation();
+    togglePagesMenu();
+  });
+  on("menu-merge", "click", () => runMenuAction(combinePdfs));
+  on("menu-insert", "click", () => runMenuAction(insertPages));
+  on("menu-replace", "click", () => runMenuAction(replaceCurrentPage));
+  on("menu-delete", "click", () => runMenuAction(deleteCurrentPage));
+  on("menu-rotate", "click", () => runMenuAction(rotateCurrentPage));
+  on("menu-export-image", "click", () => runMenuAction(exportCurrentPageImage));
+  on("menu-export-all", "click", () => runMenuAction(exportAllPagesImages));
+  on("menu-add-image", "click", () => runMenuAction(startImageStamp));
+  on("menu-images-to-pdf", "click", () => convertImagesToPdf());
+
+  on("side-merge", "click", () => runMenuAction(combinePdfs));
+  on("side-insert", "click", () => runMenuAction(insertPages));
+  on("side-replace", "click", () => runMenuAction(replaceCurrentPage));
+  on("side-delete", "click", () => runMenuAction(deleteCurrentPage));
+  on("side-export", "click", () => runMenuAction(exportCurrentPageImage));
+  on("side-image", "click", () => runMenuAction(startImageStamp));
+  on("side-images", "click", () => convertImagesToPdf());
+
+  el.pageInput.addEventListener("change", () => gotoPage(el.pageInput.value));
+  el.pageInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      gotoPage(el.pageInput.value);
+      el.pageInput.blur();
+    }
+  });
+
+  on("tool-select", "click", () => applyEditorMode("select"));
+  on("tool-text", "click", () => applyEditorMode("text"));
+  on("tool-draw", "click", () => applyEditorMode("draw"));
+  on("tool-highlight", "click", () => applyEditorMode("highlight"));
+  on("tool-sign", "click", () => applyEditorMode("signature"));
+  on("font-select", "change", () => applySelectedFont());
+
+  el.searchInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      runSearch(event.shiftKey ? "prev" : "next");
+    }
+  });
+  on("btn-search-next", "click", () => runSearch("next"));
+  on("btn-search-prev", "click", () => runSearch("prev"));
+
+  on("sig-close", "click", closeSignatureModal);
+  on("sig-cancel", "click", closeSignatureModal);
+  on("sig-clear", "click", clearSignature);
+  on("sig-insert", "click", insertSignature);
+  el.sigModal = el.sigModal || $("sig-modal");
+  el.sigModal.addEventListener("click", (event) => {
+    if (event.target === el.sigModal) closeSignatureModal();
+  });
+
+  el.choiceOk.addEventListener("click", () => resolveChoice(selectedChoice()));
+  el.choiceCancel.addEventListener("click", () => resolveChoice(null));
+  el.choiceClose.addEventListener("click", () => resolveChoice(null));
+  el.choiceModal.addEventListener("click", (event) => {
+    if (event.target === el.choiceModal) resolveChoice(null);
+  });
+
+  el.viewerContainer.addEventListener("click", handleStampPlacement);
+
+  // Drag and drop
+  el.viewerContainer.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    el.viewerContainer.style.outline = "2px dashed #078FCB";
+    el.viewerContainer.style.outlineOffset = "-8px";
+  });
+  el.viewerContainer.addEventListener("dragleave", () => {
+    el.viewerContainer.style.outline = "";
+    el.viewerContainer.style.outlineOffset = "";
+  });
+  el.viewerContainer.addEventListener("drop", async (event) => {
+    event.preventDefault();
+    el.viewerContainer.style.outline = "";
+    el.viewerContainer.style.outlineOffset = "";
+    const dropped = event.dataTransfer ? Array.from(event.dataTransfer.files || []) : [];
+    if (!dropped.length) return;
+
+    const pdfs = dropped.filter((file) => /\.pdf$/i.test(file.name));
+    const images = dropped.filter((file) => IMAGE_FILE_RE.test(file.name));
+    if (!pdfs.length && !images.length) {
+      setStatus("Failed to open: drop a PDF or an image file.");
+      toast("That file type is not supported. Use a PDF or an image.");
+      return;
+    }
+    // A dropped image (or several) becomes a PDF; a dropped PDF opens directly.
+    if (images.length) {
+      await convertDroppedImages(images);
+      return;
+    }
+    const buffer = await pdfs[0].arrayBuffer();
+    await loadPdfFromArrayBuffer(buffer, pdfs[0].name, null);
+  });
+
+  document.addEventListener("click", (event) => {
+    if (!el.pagesMenu) return;
+    if (el.pagesMenu.contains(event.target) || el.btnPages.contains(event.target)) return;
+    togglePagesMenu(false);
+  });
+
+  document.addEventListener("keydown", handleShortcut);
 }
+
+function runMenuAction(action) {
+  togglePagesMenu(false);
+  closeSidebar();
+  Promise.resolve()
+    .then(action)
+    .catch((err) => {
+      const message = err && err.message ? err.message : String(err);
+      setStatus(`Action failed: ${message}`);
+      toast(`Action failed: ${message}`);
+    });
+}
+
+function isTypingTarget(target) {
+  if (!target) return false;
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable === true
+  );
+}
+
+function handleShortcut(event) {
+  if (event.key === "Escape") {
+    if (state.pendingStampBytes) cancelImageStamp();
+    closeAllMenus();
+    if (el.choiceModal && el.choiceModal.classList.contains("open")) resolveChoice(null);
+    closeSignatureModal();
+    return;
+  }
+  if (!event.ctrlKey) {
+    if (isTypingTarget(event.target) || state.editorMode !== "select") return;
+    if (event.key === "ArrowRight" || event.key === "PageDown") onNext();
+    if (event.key === "ArrowLeft" || event.key === "PageUp") onPrev();
+    return;
+  }
+
+  const key = event.key.toLowerCase();
+  if (key === "o") {
+    event.preventDefault();
+    openFromFilePicker();
+  } else if (key === "s") {
+    event.preventDefault();
+    savePdf();
+  } else if (key === "f") {
+    event.preventDefault();
+    if (el.searchInput) {
+      el.searchInput.focus();
+      el.searchInput.select();
+    }
+  } else if (key === "p") {
+    event.preventDefault();
+    doPrint();
+  } else if (key === "m") {
+    event.preventDefault();
+    runMenuAction(combinePdfs);
+  } else if (key === "i") {
+    event.preventDefault();
+    convertImagesToPdf();
+  } else if (key === "0") {
+    event.preventDefault();
+    fitWidth();
+  } else if (key === "+" || key === "=") {
+    event.preventDefault();
+    zoomIn();
+  } else if (key === "-") {
+    event.preventDefault();
+    zoomOut();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Viewer bootstrap                                                   */
+/* ------------------------------------------------------------------ */
 
 function initViewer() {
   eventBus = new EventBus();
-  findController = new PDFFindController({ eventBus });
+  pdfLinkService = new PDFLinkService({ eventBus });
+  findController = new PDFFindController({
+    eventBus,
+    linkService: pdfLinkService,
+    updateMatchesCountOnProgress: true,
+  });
   pdfViewer = new PDFViewer({
     container: el.viewerContainer,
     eventBus,
+    linkService: pdfLinkService,
     findController,
     annotationEditorMode: AnnotationEditorType.NONE,
     annotationMode: 2, // ENABLE_FORMS
     textLayerMode: 1,
-    annotationEditorHighlightColors: "yellow=#FFFF98,green=#53FFBC,blue=#80EBFF,pink=#FFCBE6,red=#FF4F5F",
+    annotationEditorHighlightColors:
+      "yellow=#FFFF98,green=#53FFBC,blue=#80EBFF,pink=#FFCBE6,red=#FF4F5F",
   });
-  findController.setViewer(pdfViewer);
+  pdfLinkService.setViewer(pdfViewer);
+
   eventBus.on("pagesinit", () => {
     pdfViewer.currentScaleValue = "page-width";
     updateUi();
   });
   eventBus.on("pagechanging", () => updateUi());
   eventBus.on("scalechanging", () => updateUi());
+  eventBus.on("annotationeditorstateschanged", () => markDirty(true));
   eventBus.on("updatefindmatchescount", (data) => {
-    if (!data || !data.matchesCount) { el.searchCount.textContent = ""; return; }
+    if (!data || !data.matchesCount) {
+      el.searchCount.textContent = "";
+      return;
+    }
     const { current, total } = data.matchesCount;
     el.searchCount.textContent = total ? `${current} / ${total}` : "";
   });
   eventBus.on("updatefindcontrolstate", (data) => {
-    if (data && data.state === 1) { /* not found */ }
+    if (!data) return;
+    if (data.state === 1) el.searchCount.textContent = "No matches";
+    if (data.state === 3) el.searchCount.textContent = "Searching…";
+  });
+  eventBus.on("annotationeditorlayerrendered", () => {
+    if (state.editorMode === "text") applySelectedFont(true);
   });
 }
 
-async function handleOsOpenFile(filePath) {
-  try {
-    if (window.puthiflowApi && window.puthiflowApi.readFileBuffer) {
-      const data = await window.puthiflowApi.readFileBuffer(filePath);
-      const bytes = data && data.buffer ? new Uint8Array(data.buffer) : new Uint8Array(data);
-      const name = (data && data.name) ? data.name : (filePath.split(/[\\/]/).pop() || "Document.pdf");
-      await loadPdfFromArrayBuffer(bytes, name, filePath);
-    }
-  } catch (err) {
-    console.error("OS open failed:", err);
+/* ------------------------------------------------------------------ */
+/* Windows Explorer right-click menu                                   */
+/* ------------------------------------------------------------------ */
+
+function applyShellUi(enabled) {
+  state.shellEnabled = Boolean(enabled);
+  if (!el.sideShell) return;
+  el.sideShell.classList.toggle("active", state.shellEnabled);
+  el.sideShell.setAttribute("aria-pressed", String(state.shellEnabled));
+  if (el.sideShellLabel) {
+    el.sideShellLabel.textContent = state.shellEnabled
+      ? "Right-click menu: on"
+      : "Right-click menu: off";
   }
 }
 
-function init() {
+async function initShellIntegration() {
+  const api = window.puthiflowApi;
+  if (!el.sideShell) return;
+  if (!api || !api.getShellIntegration) {
+    el.sideShell.disabled = true;
+    return;
+  }
+  try {
+    const status = await api.getShellIntegration();
+    if (!status || !status.supported) {
+      el.sideShell.disabled = true;
+      if (el.sideShellLabel) el.sideShellLabel.textContent = "Right-click menu: unavailable";
+      return;
+    }
+    applyShellUi(status.enabled);
+  } catch (err) {
+    console.warn("Could not read the Explorer integration state:", err);
+    el.sideShell.disabled = true;
+  }
+}
+
+async function toggleShellIntegration() {
+  const api = window.puthiflowApi;
+  if (!api || !api.setShellIntegration || !el.sideShell) return;
+
+  const next = !state.shellEnabled;
+  el.sideShell.disabled = true;
+  try {
+    const result = await api.setShellIntegration(next);
+    if (!result || !result.supported) {
+      el.sideShell.disabled = true;
+      if (el.sideShellLabel) el.sideShellLabel.textContent = "Right-click menu: unavailable";
+      return;
+    }
+    applyShellUi(result.enabled);
+    if (result.error) {
+      setStatus(`Could not change the right-click menu: ${result.error}`);
+      toast(`Could not change the right-click menu: ${result.error}`);
+      return;
+    }
+    toast(
+      result.enabled
+        ? "PuthiFlow added to the Windows right-click menu."
+        : "PuthiFlow removed from the right-click menu."
+    );
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err);
+    setStatus(`Could not change the right-click menu: ${message}`);
+    toast(`Could not change the right-click menu: ${message}`);
+  } finally {
+    el.sideShell.disabled = false;
+  }
+}
+
+async function init() {
   bindUi();
   initViewer();
   initSignaturePad();
@@ -449,22 +2193,33 @@ function init() {
   showEmpty();
   setStatus("Ready");
 
-  // Default font for Unicode/Bangla
-  el.fontSelect.value = "Nirmala UI";
-  applySelectedFont();
-
-  // Re-apply font when editors are created/changed
-  const obs = new MutationObserver(() => {
-    if (state.editorMode === "text") applySelectedFont();
-  });
-  obs.observe(document.body, { childList: true, subtree: true });
-
-  if (window.puthiflowApi && window.puthiflowApi.onOpenPdfFile) {
-    window.puthiflowApi.onOpenPdfFile((filePath) => { if (filePath) handleOsOpenFile(filePath); });
+  if (el.fontSelect) {
+    el.fontSelect.value = "Nirmala UI";
+    applySelectedFont(true);
   }
 
-  console.log("PuthiFlow renderer ready");
+  // Register the OS hand-off listener first, then pull anything Windows passed
+  // on launch — this closes the ready-to-show race that used to drop the file.
+  if (window.puthiflowApi && window.puthiflowApi.onOpenFiles) {
+    window.puthiflowApi.onOpenFiles((launch) => {
+      handleOsLaunch(launch);
+    });
+  }
+  if (window.puthiflowApi && window.puthiflowApi.getPendingFile) {
+    try {
+      const pending = await window.puthiflowApi.getPendingFile();
+      if (pending) await handleOsLaunch(pending);
+    } catch (err) {
+      console.warn("Could not read the pending file:", err);
+    }
+  }
+
+  await initShellIntegration();
+  await initUpdater();
 }
 
-if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
-else init();
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", init);
+} else {
+  init();
+}

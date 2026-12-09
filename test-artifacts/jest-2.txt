@@ -1,0 +1,37 @@
+﻿node.exe : PASS tests/renderer.test.js (6.824 s)
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (PASS tests/renderer.test.js (6.824 s):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+FAIL tests/main-process.test.js
+  ΓùÅ Explorer right-click integration ΓÇ║ enabling writes a Player verb for pdf, images and any file
+
+    TypeError: Cannot read properties of undefined (reading '1')
+
+    [0m [90m 544 |[39m     [90m// The registered executable is this process, and every key lives under HKCU.[39m
+     [90m 545 |[39m     [36mconst[39m command [33m=[39m adds[33m.[39mfind(([[33m,[39m args]) [33m=>[39m 
+args[33m.[39mincludes([32m"--combine-pdf"[39m))[33m;[39m
+    [31m[1m>[22m[39m[90m 546 |[39m     expect(command[[35m1[39m][33m.[39mjoin([32m" 
+"[39m))[33m.[39mtoContain(process[33m.[39mexecPath)[33m;[39m
+     [90m     |[39m                   [31m[1m^[22m[39m
+     [90m 547 |[39m     [36mfor[39m ([36mconst[39m [[33m,[39m args] [36mof[39m adds) {
+     [90m 548 |[39m       expect(args[[35m1[39m][33m.[39mstartsWith([32m"Software\\Classes\\"[39m))[33m.[39mt
+oBe([36mtrue[39m)[33m;[39m
+     [90m 549 |[39m     }[0m
+
+      at Object.<anonymous> (tests/main-process.test.js:546:19)
+
+PASS tests/preload.test.js
+PASS tests/pdf-workflow.test.js
+PASS tests/pdf-ops.test.js
+PASS tests/components.test.js
+PASS tests/updater.test.js
+PASS tests/main-single-instance.test.js
+
+Test Suites: 1 failed, 7 passed, 8 total
+Tests:       1 failed, 145 passed, 146 total
+Snapshots:   0 total
+Time:        12.388 s
+Ran all test suites.

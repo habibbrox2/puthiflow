@@ -1,0 +1,223 @@
+﻿node.exe : FAIL tests/shell-integration.test.js
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (FAIL tests/shell-integration.test.js:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  plugin surface
+    ΓêÜ declares the three requested verbs (8 ms)
+    ΓêÜ reports platform support honestly (1 ms)
+  command lines
+    ├ù a packaged build runs the exe directly (5 ms)
+    ├ù a development build passes the app directory first (1 ms)
+    ├ù quotes in a path cannot escape the argument (1 ms)
+  buildPlan
+    ├ù registers Open for PDF and every supported image (1 ms)
+    ΓêÜ Convert is limited to image extensions (1 ms)
+    ├ù Combine is registered for any file so mixed selections work (1 ms)
+    ├ù every verb advertises the batch-capable selection model (4 ms)
+    ├ù every verb gets the application icon and a menu label
+    ΓêÜ nothing is written outside HKEY_CURRENT_USER classes (13 ms)
+    ΓêÜ refuses to build a plan without an executable or extensions (8 ms)
+  applyPlan
+    ΓêÜ writes values and command keys with reg add (2 ms)
+    ├ù uses /ve for the default value of command keys (1 ms)
+    ΓêÜ requires an executor (1 ms)
+  removePlan
+    ΓêÜ deletes every unique key, command subkeys first (3 ms)
+    ΓêÜ missing keys are not an error (1 ms)
+  planMatches
+    ├ù accepts output that contains the registered command (1 ms)
+    ΓêÜ rejects a stale path left behind after the app moved
+    ΓêÜ rejects missing keys and unreadable output (1 ms)
+
+  ΓùÅ command lines ΓÇ║ a packaged build runs the exe directly
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: "\"C:\\Apps\\PuthiFlow\\PuthiFlow.exe\" --open \"%1\""
+    Received: "\"C:\\Apps\\PuthiFlow\\PuthiFlow.exe\" --open %1"
+
+    [0m [90m 56 |[39m     expect(
+     [90m 57 |[39m       buildCommand({ exePath[33m:[39m [33mEXE[39m[33m,[39m flag[33m:[39m 
+[32m"--open"[39m[33m,[39m packaged[33m:[39m [36mtrue[39m })
+    [31m[1m>[22m[39m[90m 58 |[39m     )[33m.[39mtoBe([32m`"${EXE}" --open "%1"`[39m)[33m;[39m
+     [90m    |[39m       [31m[1m^[22m[39m
+     [90m 59 |[39m   })[33m;[39m
+     [90m 60 |[39m
+     [90m 61 |[39m   test([32m"a development build passes the app directory first"[39m[33m,[39m () [33m=>[39m 
+{[0m
+
+      at Object.toBe (tests/shell-integration.test.js:58:7)
+
+  ΓùÅ command lines ΓÇ║ a development build passes the app directory first
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: "\"C:\\Apps\\PuthiFlow\\PuthiFlow.exe\" \"F:\\Development\\Projects\\PdfMaster\" --combine-pdf \"%1\""
+    Received: "\"C:\\Apps\\PuthiFlow\\PuthiFlow.exe\" \"F:\\Development\\Projects\\PdfMaster\" --combine-pdf %1"
+
+    [0m [90m 62 |[39m     expect(
+     [90m 63 |[39m       buildCommand({ exePath[33m:[39m [33mEXE[39m[33m,[39m appPath[33m:[39m 
+[33mAPP[39m[33m,[39m flag[33m:[39m [32m"--combine-pdf"[39m[33m,[39m packaged[33m:[39m [36mfalse[39m })
+    [31m[1m>[22m[39m[90m 64 |[39m     )[33m.[39mtoBe([32m`"${EXE}" "${APP}" --combine-pdf 
+"%1"`[39m)[33m;[39m
+     [90m    |[39m       [31m[1m^[22m[39m
+     [90m 65 |[39m   })[33m;[39m
+     [90m 66 |[39m
+     [90m 67 |[39m   test([32m"quotes in a path cannot escape the argument"[39m[33m,[39m () [33m=>[39m {[0m
+
+      at Object.toBe (tests/shell-integration.test.js:64:7)
+
+  ΓùÅ command lines ΓÇ║ quotes in a path cannot escape the argument
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: "\"C:\\evil & calc.exe\" --open \"%1\""
+    Received: "\"C:\\evil & calc.exe\" --open %1"
+
+    [0m [90m 71 |[39m       packaged[33m:[39m [36mtrue[39m[33m,[39m
+     [90m 72 |[39m     })[33m;[39m
+    [31m[1m>[22m[39m[90m 73 |[39m     expect(command)[33m.[39mtoBe([32m'"C:\\evil & calc.exe" --open 
+"%1"'[39m)[33m;[39m
+     [90m    |[39m                     [31m[1m^[22m[39m
+     [90m 74 |[39m     expect(command[33m.[39mmatch([35m/"/g[39m))[33m.[39mtoHaveLength([35m4[39m)[33m;[39m
+     [90m 75 |[39m   })[33m;[39m
+     [90m 76 |[39m })[33m;[39m[0m
+
+      at Object.toBe (tests/shell-integration.test.js:73:21)
+
+  ΓùÅ buildPlan ΓÇ║ registers Open for PDF and every supported image
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+    [0m [90m 85 |[39m           
+[32m"Software\\Classes\\SystemFileAssociations\\.pdf\\shell\\PuthiFlow.Open\\command"[39m
+     [90m 86 |[39m       )
+    [31m[1m>[22m[39m[90m 87 |[39m     )[33m.[39mtoBe([36mtrue[39m)[33m;[39m
+     [90m    |[39m       [31m[1m^[22m[39m
+     [90m 88 |[39m     [36mfor[39m ([36mconst[39m extension [36mof[39m [33mEXTENSIONS[39m) {
+     [90m 89 |[39m       expect(
+     [90m 90 |[39m         ops[33m.[39msome([0m
+
+      at Object.toBe (tests/shell-integration.test.js:87:7)
+
+  ΓùÅ buildPlan ΓÇ║ Combine is registered for any file so mixed selections work
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: "\"C:\\Apps\\PuthiFlow\\PuthiFlow.exe\" --combine-pdf \"%1\""
+    Received: "\"C:\\Apps\\PuthiFlow\\PuthiFlow.exe\" --combine-pdf %1"
+
+    [0m [90m 108 |[39m     [36mconst[39m combineRoot [33m=[39m 
+[32m"Software\\Classes\\*\\shell\\PuthiFlow.Combine"[39m[33m;[39m
+     [90m 109 |[39m     expect(opFor(ops[33m,[39m combineRoot[33m,[39m 
+[32m"MUIVerb"[39m)[33m.[39mdata)[33m.[39mtoBe([32m"Combine into one PDF"[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 110 |[39m     expect(opFor(ops[33m,[39m 
+[32m`${combineRoot}\\command`[39m[33m,[39m [32m""[39m)[33m.[39mdata)[33m.[39mtoBe(
+     [90m     |[39m                                                            [31m[1m^[22m[39m
+     [90m 111 |[39m       [32m`"${EXE}" --combine-pdf "%1"`[39m
+     [90m 112 |[39m     )[33m;[39m
+     [90m 113 |[39m   })[33m;[39m[0m
+
+      at Object.toBe (tests/shell-integration.test.js:110:60)
+
+  ΓùÅ buildPlan ΓÇ║ every verb advertises the batch-capable selection model
+
+    expect(received).toHaveLength(expected)
+
+    Expected length: 11
+    Received length: 8
+    Received array:  [{"data": "Player", "key": "Software\\Classes\\.pdf\\shell\\PuthiFlow.Open", "name": 
+"MultiSelectModel"}, {"data": "Player", "key": "Software\\Classes\\.png\\shell\\PuthiFlow.Open", "name": 
+"MultiSelectModel"}, {"data": "Player", "key": "Software\\Classes\\.jpg\\shell\\PuthiFlow.Open", "name": 
+"MultiSelectModel"}, {"data": "Player", "key": "Software\\Classes\\.webp\\shell\\PuthiFlow.Open", "name": 
+"MultiSelectModel"}, {"data": "Player", "key": "Software\\Classes\\.png\\shell\\PuthiFlow.Convert", "name": 
+"MultiSelectModel"}, {"data": "Player", "key": "Software\\Classes\\.jpg\\shell\\PuthiFlow.Convert", "name": 
+"MultiSelectModel"}, {"data": "Player", "key": "Software\\Classes\\.webp\\shell\\PuthiFlow.Convert", "name": 
+"MultiSelectModel"}, {"data": "Player", "key": "Software\\Classes\\*\\shell\\PuthiFlow.Combine", "name": 
+"MultiSelectModel"}]
+
+    [0m [90m 116 |[39m     [36mconst[39m ops [33m=[39m plan()[33m;[39m
+     [90m 117 |[39m     [36mconst[39m selection [33m=[39m ops[33m.[39mfilter((op) [33m=>[39m 
+op[33m.[39mname [33m===[39m [32m"MultiSelectModel"[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 118 |[39m     expect(selection)[33m.[39mtoHaveLength(
+     [90m     |[39m                       [31m[1m^[22m[39m
+     [90m 119 |[39m       ([33mEXTENSIONS[39m[33m.[39mlength [33m+[39m [35m1[39m) [33m*[39m [35m2[39m 
+[33m+[39m [33mEXTENSIONS[39m[33m.[39mlength [90m// pdf+images, any, images[39m
+     [90m 120 |[39m     )[33m;[39m
+     [90m 121 |[39m     expect(selection[33m.[39mevery((op) [33m=>[39m op[33m.[39mdata [33m===[39m 
+[32m"Player"[39m))[33m.[39mtoBe([36mtrue[39m)[33m;[39m[0m
+
+      at Object.toHaveLength (tests/shell-integration.test.js:118:23)
+
+  ΓùÅ buildPlan ΓÇ║ every verb gets the application icon and a menu label
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 18
+    Received: 8
+
+    [0m [90m 125 |[39m     [36mconst[39m ops [33m=[39m plan()[33m;[39m
+     [90m 126 |[39m     [36mconst[39m icons [33m=[39m ops[33m.[39mfilter((op) [33m=>[39m op[33m.[39mname 
+[33m===[39m [32m"Icon"[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 127 |[39m     expect(icons[33m.[39mlength)[33m.[39mtoBe([35m18[39m)[33m;[39m
+     [90m     |[39m                          [31m[1m^[22m[39m
+     [90m 128 |[39m     expect(icons[33m.[39mevery((op) [33m=>[39m op[33m.[39mdata [33m===[39m 
+[32m`"${EXE}",0`[39m))[33m.[39mtoBe([36mtrue[39m)[33m;[39m
+     [90m 129 |[39m     expect(ops[33m.[39mfilter((op) [33m=>[39m op[33m.[39mname [33m===[39m 
+[32m"MUIVerb"[39m)[33m.[39mevery((op) [33m=>[39m op[33m.[39mdata[33m.[39mlength [33m>[39m 
+[35m0[39m))[33m.[39mtoBe(
+     [90m 130 |[39m       [36mtrue[39m[0m
+
+      at Object.toBe (tests/shell-integration.test.js:127:26)
+
+  ΓùÅ applyPlan ΓÇ║ uses /ve for the default value of command keys
+
+    expect(received).toContain(expected) // indexOf
+
+    Expected value: "\"C:\\Apps\\PuthiFlow\\PuthiFlow.exe\" --open \"%1\""
+    Received array: ["add", "Software\\Classes\\.pdf\\shell\\PuthiFlow.Open\\command", "/ve", "/t", "REG_SZ", "/d", 
+"\"C:\\Apps\\PuthiFlow\\PuthiFlow.exe\" --open %1", "/f"]
+
+    [0m [90m 175 |[39m     expect(commandCall[[35m1[39m])[33m.[39mtoContain([32m"/ve"[39m)[33m;[39m
+     [90m 176 |[39m     expect(commandCall[[35m1[39m])[33m.[39mtoContain([32m"/d"[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 177 |[39m     expect(commandCall[[35m1[39m])[33m.[39mtoContain([32m`"${EXE}" 
+--open "%1"`[39m)[33m;[39m
+     [90m     |[39m                            [31m[1m^[22m[39m
+     [90m 178 |[39m
+     [90m 179 |[39m     [36mconst[39m labelCall [33m=[39m 
+execFileSync[33m.[39mmock[33m.[39mcalls[33m.[39mfind(([[33m,[39m args]) [33m=>[39m
+     [90m 180 |[39m       args[33m.[39mincludes([32m"MUIVerb"[39m)[0m
+
+      at Object.toContain (tests/shell-integration.test.js:177:28)
+
+  ΓùÅ planMatches ΓÇ║ accepts output that contains the registered command
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+    [0m [90m 220 |[39m       () [33m=>[39m [32m`HKEY_CURRENT_USER\\Key\n    (Default)    REG_SZ    
+${commandData}\n`[39m
+     [90m 221 |[39m     )[33m;[39m
+    [31m[1m>[22m[39m[90m 222 |[39m     expect(planMatches(plan({ packaged[33m:[39m [36mtrue[39m 
+})[33m,[39m { execFileSync }))[33m.[39mtoBe([36mtrue[39m)[33m;[39m
+     [90m     |[39m                                                                     [31m[1m^[22m[39m
+     [90m 223 |[39m   })[33m;[39m
+     [90m 224 |[39m
+     [90m 225 |[39m   test([32m"rejects a stale path left behind after the app moved"[39m[33m,[39m () 
+[33m=>[39m {[0m
+
+      at Object.toBe (tests/shell-integration.test.js:222:69)
+
+Test Suites: 1 failed, 1 total
+Tests:       9 failed, 11 passed, 20 total
+Snapshots:   0 total
+Time:        1.824 s, estimated 2 s
+Ran all test suites matching /tests\\shell-integration.test.js/i.

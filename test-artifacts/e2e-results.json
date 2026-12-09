@@ -1,0 +1,201 @@
+{
+  "packaged": true,
+  "results": [
+    {
+      "name": "App window exposes a page and title",
+      "ok": true,
+      "detail": "title=\"PuthiFlow — Your Documents. Your Flow.\""
+    },
+    {
+      "name": "Branding rendered",
+      "ok": true,
+      "detail": "brand=\"PuthiFlow\""
+    },
+    {
+      "name": "Preload exposes only the narrow API",
+      "ok": true,
+      "detail": "[\"checkForUpdates\",\"chooseDirectory\",\"downloadUpdate\",\"getPendingFile\",\"getSamplePdf\",\"getShellIntegration\",\"getUpdateStatus\",\"installUpdate\",\"onOpenFiles\",\"onUpdateEvent\",\"openFileDialog\",\"readFileBuffer\",\"readImageBuffer\",\"saveImage\",\"saveImages\",\"savePdf\",\"setShellIntegration\"]"
+    },
+    {
+      "name": "Renderer has no Node.js access",
+      "ok": true,
+      "detail": "{\"apiKeys\":[\"checkForUpdates\",\"chooseDirectory\",\"downloadUpdate\",\"getPendingFile\",\"getSamplePdf\",\"getShellIntegration\",\"getUpdateStatus\",\"installUpdate\",\"onOpenFiles\",\"onUpdateEvent\",\"openFileDialog\",\"readFileBuffer\",\"readImageBuffer\",\"saveImage\",\"saveImages\",\"savePdf\",\"setShellIntegration\"],\"hasProcess\":false,\"nodeRequireLeak\":false,\"hasElectron\":false}"
+    },
+    {
+      "name": "PDF opened from OS command line renders",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "First page canvas rendered with pixels",
+      "ok": true,
+      "detail": "{\"pageCount\":2,\"canvases\":2,\"w\":1090,\"h\":1545,\"nonBlank\":true}"
+    },
+    {
+      "name": "Two page containers created",
+      "ok": true,
+      "detail": "pages=2"
+    },
+    {
+      "name": "Next page navigation",
+      "ok": true,
+      "detail": "1 -> 2"
+    },
+    {
+      "name": "Next disabled at last page (boundary)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Previous works and disables at first page",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Zoom in changes scale",
+      "ok": true,
+      "detail": "110% -> 120%"
+    },
+    {
+      "name": "Zoom out changes scale",
+      "ok": true,
+      "detail": "120% -> 110%"
+    },
+    {
+      "name": "Fit width applies a real scale",
+      "ok": true,
+      "detail": "scale=110%"
+    },
+    {
+      "name": "Fit width keeps page inside viewport",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Canvas still painted after scale change",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Corrupted PDF fails safely (no crash, status reported)",
+      "ok": true,
+      "detail": "{\"status\":\"Failed to open PDF: Invalid PDF structure.\",\"pageTotal\":\"2\"}"
+    },
+    {
+      "name": "Opening another PDF replaces the document",
+      "ok": true,
+      "detail": "{\"pageTotal\":\"3\",\"fileName\":\"second.pdf\",\"pageContainers\":3}"
+    },
+    {
+      "name": "Narrow layout collapses the sidebar into a drawer",
+      "ok": true,
+      "detail": "{\"sidebarFixed\":true,\"sidebarOffscreen\":true,\"toggleVisible\":true,\"overflow\":0,\"toolbarScrolls\":true,\"viewerWidth\":820}"
+    },
+    {
+      "name": "Toolbar never overflows the window",
+      "ok": true,
+      "detail": "{\"sidebarFixed\":true,\"sidebarOffscreen\":true,\"toggleVisible\":true,\"overflow\":0,\"toolbarScrolls\":true,\"viewerWidth\":820}"
+    },
+    {
+      "name": "Loading animation surfaces are present and animating",
+      "ok": true,
+      "detail": "{\"cards\":1,\"orbitAnimation\":\"spin\",\"barAnimation\":\"indeterminate\"}"
+    },
+    {
+      "name": "Images to PDF is offered without an open document",
+      "ok": true,
+      "detail": "{\"present\":true,\"disabled\":false,\"label\":\"📄Images to PDF…\\n                Ctrl+I\"}"
+    },
+    {
+      "name": "Images convert to PDF inside the sandboxed renderer",
+      "ok": true,
+      "detail": "{\"pages\":2,\"landscape\":true,\"size\":2134,\"pngHeader\":\"137,80,78,71\",\"jpegHeader\":\"255,216\"}"
+    },
+    {
+      "name": "Browser-encoded PNG and JPEG bytes are accepted",
+      "ok": true,
+      "detail": "png=137,80,78,71 jpeg=255,216"
+    },
+    {
+      "name": "A real image file is read through the sandboxed bridge",
+      "ok": true,
+      "detail": "{\"name\":\"e2e-photo.png\",\"size\":70,\"firstByte\":137,\"pages\":1,\"pdfSize\":1172}"
+    },
+    {
+      "name": "That image becomes a one-page PDF",
+      "ok": true,
+      "detail": "pages=1 size=1172"
+    },
+    {
+      "name": "The bridge refuses a PDF path for image reads",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Pages menu opens with every page action",
+      "ok": true,
+      "detail": "{\"open\":true,\"items\":9,\"expanded\":\"true\"}"
+    },
+    {
+      "name": "Rotate page applies a structural edit",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Delete asks for confirmation before editing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Delete page removes it and keeps the document open",
+      "ok": true,
+      "detail": "{\"pages\":2,\"fileName\":\"second.pdf\",\"dirty\":true}"
+    },
+    {
+      "name": "Update panel reports the installed build state",
+      "ok": true,
+      "detail": "{\"open\":true,\"message\":\"Updates are available in installed builds only.\",\"version\":\"v1.0.0\",\"action\":\"Close\"}"
+    },
+    {
+      "name": "Sidebar exposes the right-click menu toggle",
+      "ok": true,
+      "detail": "{\"present\":true,\"disabled\":false,\"label\":\"Right-click menu: on\",\"pressed\":\"true\"}"
+    },
+    {
+      "name": "Explorer verbs are registered under HKCU for pdf, images and any file",
+      "ok": true,
+      "detail": "[\"Open in PuthiFlow\",\"Convert image to PDF\",\"Combine into one PDF\"]"
+    },
+    {
+      "name": "Registered command targets this build and keeps %1 quoted",
+      "ok": true,
+      "detail": "    (Default)    REG_SZ    \"F:\\Development\\Projects\\PdfMaster\\dist\\PuthiFlow-win32-x64\\PuthiFlow.exe\" --open \"%1\""
+    },
+    {
+      "name": "Verbs accept a multi-file selection",
+      "ok": true,
+      "detail": "    MultiSelectModel    REG_SZ    Player"
+    },
+    {
+      "name": "Installed build reports the right-click menu as on",
+      "ok": true,
+      "detail": "{\"present\":true,\"disabled\":false,\"label\":\"Right-click menu: on\",\"pressed\":\"true\"}"
+    },
+    {
+      "name": "A multi-file launch converts the whole selection into one PDF",
+      "ok": true,
+      "detail": "{\"pages\":\"2\",\"name\":\"e2e-photo.pdf\",\"dirty\":true}"
+    },
+    {
+      "name": "No unexpected renderer exceptions",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Application exits cleanly",
+      "ok": true,
+      "detail": "exitCode=0"
+    }
+  ],
+  "consoleErrors": []
+}
