@@ -1,6 +1,11 @@
 {
   "name": "puthiflow",
+  "productName": "PuthiFlow",
   "version": "1.0.0",
+  "description": "PuthiFlow - Secure, lightweight PDF reader for Windows",
+  "author": "PuthiFlow",
+  "license": "MIT",
+  "homepage": "https://github.com/habibbrox2/puthiflow",
   "main": "src/main.js",
   "scripts": {
     "start": "electron src/main.js",
@@ -59,8 +64,24 @@
         }
       ],
       "icon": "assets/brand/puthiflow.ico",
-      "publisherName": "PuthiFlow"
+      "publisherName": "PuthiFlow",
+      "fileAssociations": [
+        {
+          "ext": "pdf",
+          "name": "PDF Document",
+          "description": "Open PDF with PuthiFlow",
+          "role": "Viewer"
+        }
+      ]
     },
+    "fileAssociations": [
+      {
+        "ext": "pdf",
+        "name": "PDF Document",
+        "description": "Open PDF with PuthiFlow",
+        "role": "Viewer"
+      }
+    ],
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
@@ -68,7 +89,13 @@
       "createStartMenuShortcut": true,
       "shortcutName": "PuthiFlow",
       "license": "assets/brand/BRAND_GUIDELINES.md",
-      "artifactName": "PuthiFlow-Setup-${version}.exe"
+      "artifactName": "PuthiFlow-Setup-${version}.exe",
+      "perMachine": false,
+      "allowElevation": true,
+      "installerIcon": "assets/brand/puthiflow.ico",
+      "uninstallerIcon": "assets/brand/puthiflow.ico",
+      "installerHeaderIcon": "assets/brand/puthiflow.ico",
+      "include": "build/installer.nsh"
     },
     "asar": true,
     "publish": null

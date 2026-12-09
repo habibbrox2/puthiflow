@@ -22,6 +22,29 @@ function initApp() {
   // Verify the preload API is available
   if (window.puthiflowApi) {
     console.log("PuthiFlow preload API available");
+
+    // Listen for PDF files opened from OS (double-click, "Open with")
+    if (window.puthiflowApi.onOpenPdfFile) {
+      window.puthiflowApi.onOpenPdfFile(async (filePath) => {
+        console.log("Opening PDF from OS:", filePath);
+        try {
+          const response = await fetch("file:///" + filePath.replace(/\\/g, "/"));
+          const arrayBuffer = await response.arrayBuffer();
+          const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+          const pdfDoc = await loadingTask.promise;
+          window.pdfDoc = pdfDoc;
+          window.pdfState = { pageNum: 1, scale: 1.0, rotation: 0, pageCount: pdfDoc.numPages };
+          updateStatusUI(1, pdfDoc.numPages, 1.0);
+          await renderPage(pdfDoc, 1, 1.0, 0);
+          const viewer = document.getElementById("viewer");
+          const docViewport = document.getElementById("doc-viewport");
+          if (viewer) viewer.classList.remove("empty");
+          if (docViewport) docViewport.style.display = "flex";
+        } catch (err) {
+          console.error("Failed to open PDF from OS:", err);
+        }
+      });
+    }
   } else {
     console.warn("PuthiFlow preload API not available - check preload.js");
   }

@@ -52,5 +52,12 @@ contextBridge.exposeInMainWorld("puthiflowApi", {
       // Send IPC to main process
       ipcRenderer.send(channel, sanitizedOptions);
     });
+  },
+
+  // Listen for PDF file opened from OS (file association / double-click)
+  onOpenPdfFile: (callback) => {
+    const handler = (event, filePath) => callback(filePath);
+    ipcRenderer.on("puthiflow:open-pdf-file", handler);
+    return () => ipcRenderer.removeListener("puthiflow:open-pdf-file", handler);
   }
 });
