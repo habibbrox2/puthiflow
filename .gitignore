@@ -18,6 +18,7 @@ logs/
 # Production
 /dist
 /build
+/installer
 
 # Misc
 .DS_Store

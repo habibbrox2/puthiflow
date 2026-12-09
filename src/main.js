@@ -14,7 +14,7 @@ function createWindow() {
     },
   });
 
-  win.loadFile("index.html");
+  win.loadFile(path.join(__dirname, "index.html"));
 }
 
 // Handle file dialog requests from renderer via preload IPC

@@ -6,6 +6,7 @@
     "start": "electron src/main.js",
     "start:direct": "electron src/main.js",
     "make": "electron-packager . PuthiFlow --platform=win32 --arch=x64 --icon=assets/brand/puthiflow.ico --out=dist --overwrite --prune",
+    "dist": "electron-builder --win --x64",
     "lint": "eslint .",
     "test": "jest"
   },
@@ -32,5 +33,44 @@
       "asar": true
     },
     "makers": []
+  },
+  "build": {
+    "appId": "com.puthiflow.app",
+    "productName": "PuthiFlow",
+    "directories": {
+      "output": "installer"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "extraFiles": [
+      {
+        "from": "assets/brand/puthiflow.ico",
+        "to": "assets/brand/puthiflow.ico"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "assets/brand/puthiflow.ico",
+      "publisherName": "PuthiFlow"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "PuthiFlow",
+      "license": "assets/brand/BRAND_GUIDELINES.md",
+      "artifactName": "PuthiFlow-Setup-${version}.exe"
+    },
+    "asar": true,
+    "publish": null
   }
 }
