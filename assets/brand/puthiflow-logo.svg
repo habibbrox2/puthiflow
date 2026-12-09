@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 300" role="img" aria-labelledby="title desc">
+  <title id="title">PuthiFlow</title>
+  <desc id="desc">PuthiFlow wordmark with a Bengali-inspired open-book symbol.</desc>
+  <defs>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#078FCB"/>
+      <stop offset="1" stop-color="#1767E8"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(20 20) scale(.5)">
+    <rect x="16" y="16" width="480" height="480" rx="104" fill="#06264D"/>
+    <path d="M256 118c-49-48-111-42-145-7 35-7 65 5 89 31l56 59 56-59c24-26 54-38 89-31-34-35-96-41-145 7Z" fill="#FFF"/>
+    <path d="M256 182v-75m0 75 49-49m-49 49-48-42" fill="none" stroke="#FFF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M84 318c64-16 119-3 172 43 53-46 108-59 172-43-67 1-120 25-172 75-52-50-105-74-172-75Z" fill="#FFF"/>
+    <path d="M256 361c40-35 87-55 141-61-48 17-91 42-141 82-50-40-93-65-141-82 54 6 101 26 141 61Z" fill="#FF9A32"/>
+  </g>
+  <text x="310" y="182" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="146" font-weight="750" letter-spacing="-7" fill="#0A2547">Puthi<tspan fill="url(#blue)">Flow</tspan></text>
+  <path d="M872 66c48 24 98 24 150-4-36 45-87 59-150 4Z" fill="#078FCB"/>
+  <text x="320" y="248" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="36" letter-spacing="1.2" fill="#40536A">Your Documents. Your Flow.</text>
+</svg>

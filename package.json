@@ -1,0 +1,36 @@
+{
+  "name": "puthiflow",
+  "version": "1.0.0",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron src/main.js",
+    "start:direct": "electron src/main.js",
+    "make": "electron-packager . PuthiFlow --platform=win32 --arch=x64 --icon=assets/brand/puthiflow.ico --out=dist --overwrite --prune",
+    "lint": "eslint .",
+    "test": "jest"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^4.0.378",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "devDependencies": {
+    "@babel/preset-react": "^8.1.5",
+    "electron": "^30.5.1",
+    "electron-builder": "^24.13.3",
+    "electron-forge": "5.2.4",
+    "electron-packager": "^17.0.0",
+    "eslint": "^8.57.0",
+    "jest": "^29.7.0",
+    "jest-environment-jsdom": "^30.5.2",
+    "specweft": "^0.1.1"
+  },
+  "forge": {
+    "packagerConfig": {
+      "name": "PuthiFlow",
+      "icon": "assets/brand/puthiflow.ico",
+      "asar": true
+    },
+    "makers": []
+  }
+}

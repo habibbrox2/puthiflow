@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "selected": [
+    {
+      "id": "diff-explainer",
+      "status": "enabled",
+      "reason": "Applied by user",
+      "appliedAt": "2026-12-09T07:21:06.910Z"
+    },
+    {
+      "id": "test-planner",
+      "status": "enabled",
+      "reason": "Applied by user",
+      "appliedAt": "2026-12-09T07:21:06.915Z"
+    }
+  ]
+}

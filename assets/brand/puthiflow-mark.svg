@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">PuthiFlow app mark</title>
+  <desc id="desc">A Bengali-inspired letterform above an open book in a deep blue rounded square.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#087FB8"/>
+      <stop offset="1" stop-color="#06264D"/>
+    </linearGradient>
+    <linearGradient id="page" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DDEEFF"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="104" fill="url(#bg)"/>
+  <path d="M256 118c-49-48-111-42-145-7 35-7 65 5 89 31l56 59 56-59c24-26 54-38 89-31-34-35-96-41-145 7Z" fill="#FFFFFF" opacity=".96"/>
+  <path d="M256 182v-75m0 75 49-49m-49 49-48-42" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M84 318c64-16 119-3 172 43 53-46 108-59 172-43-67 1-120 25-172 75-52-50-105-74-172-75Z" fill="url(#page)"/>
+  <path d="M256 361c-49-41-104-61-165-61 67-4 121 11 165 45 44-34 98-49 165-45-61 0-116 20-165 61Z" fill="#FFFFFF"/>
+  <path d="M256 361c40-35 87-55 141-61-48 17-91 42-141 82-50-40-93-65-141-82 54 6 101 26 141 61Z" fill="#FF9A32"/>
+</svg>

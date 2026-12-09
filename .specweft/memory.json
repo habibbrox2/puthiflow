@@ -1,0 +1,56 @@
+{
+  "sessions": [
+    {
+      "projectId": "e3e5bdb77310059e",
+      "title": "PuthiFlow Runtime and Branding Changes",
+      "keywords": [
+        "PuthiFlow Runtime and Branding Changes",
+        "puthiflow",
+        "javascript",
+        "react",
+        "package.json",
+        "PdfViewer.js",
+        "Toolbar.js",
+        "index.html",
+        "main.js",
+        "preload.js",
+        ".eslintrc.json",
+        "BRAND_GUIDELINES.md",
+        "puthiflow-logo.svg",
+        "puthiflow-mark.svg",
+        "jest.config.js",
+        "jest.setup.js",
+        "renderer.js",
+        "test.pdf",
+        "PdfViewer.test.js",
+        "mainProcess.test.js"
+      ],
+      "summary": "当前 diff 修改了 17 个文件，新增 473 行，删除 63 行。",
+      "changedFiles": [
+        "package.json",
+        "src/components/PdfViewer.js",
+        "src/components/Toolbar.js",
+        "src/index.html",
+        "src/main.js",
+        "src/preload.js",
+        ".eslintrc.json",
+        "assets/brand/BRAND_GUIDELINES.md",
+        "assets/brand/puthiflow-logo.svg",
+        "assets/brand/puthiflow-mark.svg",
+        "jest.config.js",
+        "jest.setup.js",
+        "src/renderer.js",
+        "test.pdf",
+        "tests/PdfViewer.test.js",
+        "tests/mainProcess.test.js",
+        "tests/renderer.test.js"
+      ],
+      "reviewPath": "F:\\Development\\Projects\\PdfMaster\\.specweft\\reports\\2026-12-09T07-21-00.137Z-puthiflow-runtime-and-branding-changes.md",
+      "nextThreadPrompt": "从这条 SpecWeft 记忆继续。 当前 diff 修改了 17 个文件，新增 473 行，删除 63 行。 影响范围：config, runtime code, src/, project file, docs, assets/。 修改文件：package.json, src/components/PdfViewer.js, src/components/Toolbar.js, src/index.html, src/main.js, src/preload.js, .eslintrc.json, assets/brand/BRAND_GUIDELINES.md。 请先解释上一次修改，再检查当前 git diff 后继续推进。",
+      "id": "f08d4e94f90168d3",
+      "createdAt": "2026-12-09T07:21:00.141Z",
+      "updatedAt": "2026-12-09T07:21:00.141Z",
+      "expiresAt": "2026-12-16T07:21:00.141Z"
+    }
+  ]
+}

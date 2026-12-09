@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Logs
+logs/
+*.log
+
+# Runtime
+*.pid
+*.seed
+*.env.local
+
+# Dependency management
+/yarn-dep-version.txt
+/package-lock.json
+/npm-debug.log
+
+# Production
+/dist
+/build
+
+# Misc
+.DS_Store
+.vscode/
+.idea/

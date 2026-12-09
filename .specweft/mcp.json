@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "selected": [
+    {
+      "id": "filesystem",
+      "status": "enabled",
+      "reason": "Applied by user",
+      "appliedAt": "2026-12-09T07:21:06.893Z"
+    },
+    {
+      "id": "git",
+      "status": "enabled",
+      "reason": "Applied by user",
+      "appliedAt": "2026-12-09T07:21:06.905Z"
+    }
+  ]
+}

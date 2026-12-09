@@ -1,0 +1,19 @@
+{
+  "id": "e3e5bdb77310059e",
+  "name": "puthiflow",
+  "rootPath": "F:\\Development\\Projects\\PdfMaster",
+  "languages": [
+    "javascript"
+  ],
+  "frameworks": [
+    "react"
+  ],
+  "packageManager": "npm",
+  "testCommands": [
+    "npm run test"
+  ],
+  "buildCommands": [],
+  "ruleFiles": [],
+  "createdAt": "2026-12-09T07:21:06.859Z",
+  "updatedAt": "2026-12-09T07:21:06.859Z"
+}
