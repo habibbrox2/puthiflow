@@ -1,0 +1,161 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  release:
+    types: [ published ]
+
+env:
+  NODE_VERSION: '24.x'
+
+jobs:
+  # -------------------------------------------------
+  # Lint
+  # -------------------------------------------------
+  lint:
+    name: Lint (ESLint)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run ESLint
+        run: npm run lint
+
+  # -------------------------------------------------
+  # Test
+  # -------------------------------------------------
+  test:
+    name: Test (Jest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Jest tests
+        run: npm test
+
+  # -------------------------------------------------
+  # Build (Windows Portable)
+  # -------------------------------------------------
+  build-portable:
+    name: Build (Portable Windows)
+    needs: [lint, test]
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build portable app
+        run: npm run make
+
+      - name: Upload portable build
+        uses: actions/upload-artifact@v4
+        with:
+          name: puthiflow-portable
+          path: dist/PuthiFlow-win32-x64/
+          retention-days: 7
+
+  # -------------------------------------------------
+  # Build Installer (NSIS)
+  # -------------------------------------------------
+  build-installer:
+    name: Build (NSIS Installer)
+    needs: [lint, test]
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build NSIS installer
+        run: npm run dist
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: puthiflow-installer
+          path: installer/
+          retention-days: 7
+
+  # -------------------------------------------------
+  # Release & Auto-Publish
+  # -------------------------------------------------
+  release:
+    name: Release & Auto-Publish
+    needs: [build-portable, build-installer]
+    runs-on: windows-latest
+    if: github.event_name == 'release' && github.event.action == 'published'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download portable build
+        uses: actions/download-artifact@v4
+        with:
+          name: puthiflow-portable
+          path: dist/
+
+      - name: Download installer
+        uses: actions/download-artifact@v4
+        with:
+          name: puthiflow-installer
+          path: installer/
+
+      - name: Release assets info
+        run: |
+          echo "=== Portable Build ==="
+          dir dist/PuthiFlow-win32-x64/PuthiFlow.exe
+          echo ""
+          echo "=== Installer ==="
+          dir installer/PuthiFlow-Setup-*.exe
+
+      - name: Create GitHub Release (if not exists)
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/PuthiFlow-win32-x64/PuthiFlow.exe
+            installer/PuthiFlow-Setup-*.exe
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
