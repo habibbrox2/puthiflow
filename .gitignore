@@ -12,13 +12,16 @@ logs/
 
 # Dependency management
 /yarn-dep-version.txt
-/package-lock.json
 /npm-debug.log
 
 # Production
 /dist
-/build
 /installer
+
+# Build output: generated NSIS leftovers are ignored, but the installer
+# script that the packaging config references is source and must be tracked.
+/build/*
+!/build/installer.nsh
 
 # Misc
 .DS_Store

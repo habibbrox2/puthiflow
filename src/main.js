@@ -2,6 +2,11 @@
 const path = require("path");
 const fs = require("fs");
 const { execFileSync } = require("child_process");
+const {
+  createPathAuthorizer,
+  isAllowedNavigation,
+  isTrustedSender,
+} = require("./ipc-security");
 const { areUpdatesDisabled, createUpdater } = require("./updater");
 const {
   SHELL_VERBS,
@@ -33,6 +38,33 @@ const SAMPLE_PDF_CANDIDATES = [
   path.join(__dirname, "..", "test.pdf"),
 ];
 
+/** Files the user or the OS explicitly handed over; only these can be read. */
+const authorizedReads = createPathAuthorizer();
+/** Folders the user picked in a dialog; only these can receive exported images. */
+const authorizedFolders = createPathAuthorizer();
+
+/**
+ * Every IPC channel must come from the app's own renderer document. A missing
+ * or foreign sender frame is refused before the handler runs (fail closed).
+ */
+function assertTrustedSender(event) {
+  if (!isTrustedSender(event, INDEX_FILE)) {
+    throw new Error("IPC request from an untrusted frame.");
+  }
+}
+
+/** `ipcMain.handle` with sender validation applied to every channel. */
+function handleIpc(channel, listener) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    assertTrustedSender(event);
+    return listener(event, ...args);
+  });
+}
+
+// The updater registers its own channels; give it the guarded registrar too.
+const guardedIpcMain = { handle: handleIpc };
+
+
 let mainWindow = null;
 /** Files handed over by Windows (Explorer verbs, "Open with", a second launch). */
 let pendingLaunch = null;
@@ -57,7 +89,7 @@ const updater = createUpdater({
   app,
   autoUpdater:
     app.isPackaged && !updatesDisabledByFlag ? loadAutoUpdater() : null,
-  ipcMain,
+  ipcMain: guardedIpcMain,
   getWindow: () => mainWindow,
   isPackaged: Boolean(app.isPackaged) && !updatesDisabledByFlag,
   autoCheck: true,
@@ -187,6 +219,8 @@ function parseLaunchArgs(argv) {
     try {
       if (!fs.existsSync(arg)) continue;
       const resolved = path.resolve(arg);
+      // The OS handed this path to us, so the renderer may read it.
+      authorizedReads.allow(resolved);
       if (!files.includes(resolved)) files.push(resolved);
     } catch (_) {
       /* unreadable path: ignore this argument */
@@ -411,13 +445,16 @@ function createWindow() {
     return { action: "deny" };
   });
 
-  // The renderer must never navigate away from the packaged UI.
-  mainWindow.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith("file://")) {
-      event.preventDefault();
-      if (/^https?:\/\//i.test(url)) shell.openExternal(url);
-    }
-  });
+  // The renderer must never navigate away from the application document.
+  // Navigating to another file:// page would keep the preload bridge and hand
+  // its privileged API to that page, so only the exact entry file is allowed.
+  const navigatePolicy = (event, url) => {
+    if (isAllowedNavigation(url, INDEX_FILE)) return;
+    event.preventDefault();
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+  };
+  mainWindow.webContents.on("will-navigate", navigatePolicy);
+  mainWindow.webContents.on("will-redirect", navigatePolicy);
 
   mainWindow.loadFile(INDEX_FILE);
 
@@ -428,23 +465,37 @@ function createWindow() {
   return mainWindow;
 }
 
-ipcMain.handle("puthiflow:open-file-dialog", async (event, options) => {
+handleIpc("puthiflow:open-file-dialog", async (event, options) => {
   const result = await dialog.showOpenDialog(
     mainWindow || undefined,
     sanitizeDialogOptions(options)
   );
+  // Whatever the user picked in the dialog is now authorized for reading,
+  // and (for folder picks) as an export destination.
+  for (const pickedPath of result.filePaths || []) {
+    authorizedReads.allow(pickedPath);
+    authorizedFolders.allow(pickedPath);
+  }
   return result;
 });
 
-ipcMain.handle("puthiflow:read-file-buffer", async (event, filePath) => {
-  return readPdfFile(filePath);
+handleIpc("puthiflow:read-file-buffer", async (event, filePath) => {
+  const resolved = resolvePdfPath(filePath);
+  if (!authorizedReads.isAllowed(resolved)) {
+    throw new Error("File was not selected by the user.");
+  }
+  return readPdfFile(resolved);
 });
 
-ipcMain.handle("puthiflow:read-image-buffer", async (event, filePath) => {
-  return readImageFile(filePath);
+handleIpc("puthiflow:read-image-buffer", async (event, filePath) => {
+  const resolved = resolveImagePath(filePath);
+  if (!authorizedReads.isAllowed(resolved)) {
+    throw new Error("File was not selected by the user.");
+  }
+  return readImageFile(resolved);
 });
 
-ipcMain.handle("puthiflow:save-pdf", async (event, payload) => {
+handleIpc("puthiflow:save-pdf", async (event, payload) => {
   const { defaultPath, bytes } = payload || {};
   if (!isValidPdfBytes(bytes)) throw new Error("No valid PDF data supplied.");
   const result = await dialog.showSaveDialog(mainWindow || undefined, {
@@ -461,23 +512,23 @@ ipcMain.handle("puthiflow:save-pdf", async (event, payload) => {
 
 // The renderer pulls the OS-supplied launch once its listeners exist, which
 // removes the ready-to-show / module-load race that silently dropped the file.
-ipcMain.handle("puthiflow:get-pending-file", async () => {
+handleIpc("puthiflow:get-pending-file", async () => {
   rendererReady = true;
   const launch = pendingLaunch;
   pendingLaunch = null;
   return launch;
 });
 
-ipcMain.handle("puthiflow:shell-status", async () => shellStatus());
+handleIpc("puthiflow:shell-status", async () => shellStatus());
 
-ipcMain.handle("puthiflow:shell-set", async (event, enabled) => {
+handleIpc("puthiflow:shell-set", async (event, enabled) => {
   if (typeof enabled !== "boolean") {
     throw new Error("Invalid shell integration request.");
   }
   return setShellIntegration(enabled);
 });
 
-ipcMain.handle("puthiflow:choose-directory", async () => {
+handleIpc("puthiflow:choose-directory", async () => {
   const result = await dialog.showOpenDialog(mainWindow || undefined, {
     title: "Choose a folder for the images",
     properties: ["openDirectory", "createDirectory"],
@@ -485,10 +536,11 @@ ipcMain.handle("puthiflow:choose-directory", async () => {
   if (result.canceled || !result.filePaths || !result.filePaths[0]) {
     return { canceled: true, folder: null };
   }
+  authorizedFolders.allow(result.filePaths[0]);
   return { canceled: false, folder: result.filePaths[0] };
 });
 
-ipcMain.handle("puthiflow:save-image", async (event, payload) => {
+handleIpc("puthiflow:save-image", async (event, payload) => {
   const { defaultPath, bytes } = payload || {};
   if (!isValidImageBytes(bytes)) throw new Error("No valid image data supplied.");
   const result = await dialog.showSaveDialog(mainWindow || undefined, {
@@ -504,7 +556,7 @@ ipcMain.handle("puthiflow:save-image", async (event, payload) => {
   return { canceled: false, filePath: target };
 });
 
-ipcMain.handle("puthiflow:save-images", async (event, payload) => {
+handleIpc("puthiflow:save-images", async (event, payload) => {
   const { folder, images } = payload || {};
   if (typeof folder !== "string" || !path.isAbsolute(folder)) {
     throw new Error("Invalid destination folder.");
@@ -516,6 +568,10 @@ ipcMain.handle("puthiflow:save-images", async (event, payload) => {
     throw new Error("Destination folder does not exist.");
   }
   if (!stat.isDirectory()) throw new Error("Destination is not a folder.");
+  // The folder must have come from a dialog; a renderer cannot invent one.
+  if (!authorizedFolders.isAllowed(folder)) {
+    throw new Error("Folder was not selected by the user.");
+  }
   if (!Array.isArray(images) || images.length === 0) {
     throw new Error("No images to export.");
   }
@@ -535,9 +591,11 @@ ipcMain.handle("puthiflow:save-images", async (event, payload) => {
   return { canceled: false, folder, files: written };
 });
 
-ipcMain.handle("puthiflow:get-sample-pdf", async () => {
+handleIpc("puthiflow:get-sample-pdf", async () => {
   const samplePath = getSamplePdfPath();
   if (!samplePath) throw new Error("Sample PDF is not available.");
+  // Bundled content is trusted by construction; authorize it explicitly.
+  authorizedReads.allow(samplePath);
   return readPdfFile(samplePath);
 });
 
