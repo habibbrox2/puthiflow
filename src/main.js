@@ -1,24 +1,33 @@
-const { app, BrowserWindow, ipcMain } = require("electron");
+﻿const { app, BrowserWindow, ipcMain, dialog, shell } = require("electron");
 const path = require("path");
-const { dialog } = require("electron");
+const fs = require("fs");
 
 let mainWindow = null;
 let pendingFilePath = null;
 
+function getIconPath() {
+  const ico = path.join(__dirname, "..", "assets", "brand", "puthiflow.ico");
+  const svg = path.join(__dirname, "..", "assets", "brand", "puthiflow-mark.svg");
+  if (fs.existsSync(ico)) return ico;
+  return svg;
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     title: "PuthiFlow",
-    width: 1100,
-    height: 750,
-    minWidth: 800,
-    minHeight: 600,
-    icon: path.join(__dirname, "..", "assets", "brand", "puthiflow-mark.svg"),
+    width: 1180,
+    height: 800,
+    minWidth: 900,
+    minHeight: 640,
+    icon: getIconPath(),
+    backgroundColor: "#E9EDF2",
+    autoHideMenuBar: true,
+    show: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
     },
-    show: false,
   });
 
   mainWindow.once("ready-to-show", () => {
@@ -29,6 +38,11 @@ function createWindow() {
     }
   });
 
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url);
+    return { action: "deny" };
+  });
+
   mainWindow.loadFile(path.join(__dirname, "index.html"));
 
   mainWindow.on("closed", () => {
@@ -36,32 +50,62 @@ function createWindow() {
   });
 }
 
-// Handle file path from command line (Windows file association)
 function getPdfFromArgs(argv) {
   if (!argv || argv.length < 2) return null;
   for (let i = 1; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg && arg.toLowerCase().endsWith(".pdf") && !arg.startsWith("-")) {
-      return arg;
+    if (!arg || arg.startsWith("-")) continue;
+    const lower = arg.toLowerCase();
+    if (lower.endsWith(".pdf")) {
+      try {
+        if (fs.existsSync(arg)) return path.resolve(arg);
+      } catch (_) {
+        return arg;
+      }
     }
   }
   return null;
 }
 
-// Handle file dialog requests from renderer via preload IPC
 ipcMain.handle("puthiflow:open-file-dialog", async (event, options) => {
   const dialogOptions = Object.assign(
     {
       properties: ["openFile"],
       filters: [{ name: "PDF Files", extensions: ["pdf"] }],
     },
-    options
+    options || {}
   );
-  const result = await dialog.showOpenDialog(dialogOptions);
+  const result = await dialog.showOpenDialog(mainWindow || undefined, dialogOptions);
   return result;
 });
 
-// Single instance lock for Windows
+ipcMain.handle("puthiflow:read-file-buffer", async (event, filePath) => {
+  if (typeof filePath !== "string" || !filePath.toLowerCase().endsWith(".pdf")) {
+    throw new Error("Invalid PDF path");
+  }
+  const resolved = path.resolve(filePath);
+  const data = fs.readFileSync(resolved);
+  return { buffer: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), name: path.basename(resolved), path: resolved };
+});
+
+ipcMain.handle("puthiflow:save-pdf", async (event, payload) => {
+  const { defaultPath, bytes } = payload || {};
+  if (!bytes) throw new Error("No PDF data");
+  const result = await dialog.showSaveDialog(mainWindow || undefined, {
+    title: "Save PDF",
+    defaultPath: defaultPath || "document.pdf",
+    filters: [{ name: "PDF Files", extensions: ["pdf"] }]
+  });
+  if (result.canceled || !result.filePath) return { canceled: true };
+  const buf = Buffer.from(bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes);
+  fs.writeFileSync(result.filePath, buf);
+  return { canceled: false, filePath: result.filePath };
+});
+
+if (process.platform === "win32") {
+  app.setAppUserModelId("com.puthiflow.app");
+}
+
 const gotTheLock = app.requestSingleInstanceLock();
 
 if (!gotTheLock) {
@@ -75,11 +119,12 @@ if (!gotTheLock) {
       if (pdfPath) {
         mainWindow.webContents.send("puthiflow:open-pdf-file", pdfPath);
       }
+    } else {
+      pendingFilePath = pdfPath;
     }
   });
 
   app.whenReady().then(() => {
-    // Check if a PDF was passed as argument
     pendingFilePath = getPdfFromArgs(process.argv);
     createWindow();
 

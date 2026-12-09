@@ -1,751 +1,169 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>PuthiFlow — Your Documents. Your Flow.</title>
-    <meta name="theme-color" content="#06264D" />
-    <link rel="icon" type="image/svg+xml" href="../assets/brand/puthiflow-mark.svg" />
-    <style>
-      /* ========== Design Tokens ========== */
-      :root {
-        --brand-navy: #06264D;
-        --brand-ink: #0A2547;
-        --brand-river: #078FCB;
-        --brand-flow: #1767E8;
-        --brand-orange: #FF9A32;
-        --brand-paper: #F7F9FC;
-        --brand-slate: #40536A;
-        --brand-white: #FFFFFF;
-        --brand-gray-light: #F1F3F5;
-        --brand-gray-mid: #C9CED6;
-        --brand-gray-dark: #8A93A0;
-
-        --sidebar-width: 260px;
-        --sidebar-collapsed: 64px;
-        --toolbar-height: 60px;
-        --statusbar-height: 36px;
-        --border-radius: 8px;
-        --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
-        --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.1);
-      }
-
-      * {
-        box-sizing: border-box;
-        margin: 0;
-        padding: 0;
-      }
-
-      html,
-      body,
-      #app {
-        height: 100%;
-        width: 100%;
-        overflow: hidden;
-        background: #EDEFF1;
-      }
-
-      body {
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans Bengali', 'Noto Sans', sans-serif;
-        color: #1F2933;
-        -webkit-font-smoothing: antialiased;
-      }
-
-      /* ========== Layout ========== */
-      #app {
-        display: flex;
-        flex-direction: column;
-        position: relative;
-      }
-
-      /* Top App Bar */
-      #topbar {
-        height: var(--toolbar-height);
-        background: var(--brand-navy);
-        color: var(--brand-white);
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 0 16px;
-        box-shadow: var(--shadow-md);
-        z-index: 100;
-      }
-
-      #topbar-left {
-        display: flex;
-        align-items: center;
-        gap: 16px;
-      }
-
-      .brand {
-        display: inline-flex;
-        align-items: center;
-        gap: 10px;
-        cursor: pointer;
-      }
-
-      .brand img {
-        width: 32px;
-        height: 32px;
-        border-radius: 6px;
-      }
-
-      .brand span {
-        font-size: 17px;
-        font-weight: 700;
-        letter-spacing: -0.2px;
-      }
-
-      #topbar-actions {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-      }
-
-      .btn-icon {
-        width: 36px;
-        height: 36px;
-        border: none;
-        border-radius: 6px;
-        background: rgba(255, 255, 255, 0.1);
-        color: var(--brand-white);
-        cursor: pointer;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 16px;
-        transition: background 0.15s ease, transform 0.15s ease;
-      }
-
-      .btn-icon:hover {
-        background: rgba(255, 255, 255, 0.2);
-      }
-
-      .btn-icon:active {
-        transform: scale(0.95);
-      }
-
-      .btn-icon.primary {
-        background: var(--brand-river);
-      }
-
-      .btn-icon.primary:hover {
-        background: var(--brand-flow);
-      }
-
-      .btn-icon .badge {
-        position: absolute;
-        top: 4px;
-        right: 4px;
-        width: 10px;
-        height: 10px;
-        background: var(--brand-orange);
-        border-radius: 50%;
-        font-size: 8px;
-        color: #fff;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-
-      /* Main Content Area */
-      #main {
-        flex: 1;
-        display: flex;
-        overflow: hidden;
-        position: relative;
-      }
-
-      /* Left Sidebar */
-      #sidebar {
-        width: var(--sidebar-width);
-        background: var(--brand-paper);
-        border-right: 1px solid #E3E7EC;
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
-        transition: width 0.25s ease, opacity 0.25s ease;
-      }
-
-      #sidebar.collapsed {
-        width: var(--sidebar-collapsed);
-      }
-
-      #sidebar-header {
-        height: 56px;
-        padding: 0 16px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        border-bottom: 1px solid #E3E7EC;
-        background: var(--brand-white);
-      }
-
-      .sidebar-title {
-        font-size: 14px;
-        font-weight: 600;
-        color: var(--brand-slate);
-        letter-spacing: -0.1px;
-      }
-
-      .sidebar-toggle {
-        width: 32px;
-        height: 32px;
-        border: none;
-        background: transparent;
-        color: var(--brand-slate);
-        cursor: pointer;
-        border-radius: 6px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        transition: background 0.15s ease;
-      }
-
-      .sidebar-toggle:hover {
-        background: #EEF1F5;
-      }
-
-      .sidebar-list {
-        flex: 1;
-        overflow-y: auto;
-        padding: 12px 0;
-      }
-
-      .sidebar-item {
-        width: 100%;
-        padding: 10px 16px;
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        border: none;
-        background: transparent;
-        color: #374151;
-        font-size: 13px;
-        cursor: pointer;
-        transition: background 0.15s ease;
-        text-align: left;
-      }
-
-      .sidebar-item:hover {
-        background: #EEF1F5;
-        color: var(--brand-navy);
-      }
-
-      .sidebar-item.active {
-        background: #E8F0FE;
-        color: var(--brand-river);
-        border-left: 3px solid var(--brand-river);
-        padding-left: 13px;
-      }
-
-      .sidebar-item svg {
-        width: 18px;
-        height: 18px;
-        flex-shrink: 0;
-      }
-
-      .sidebar-item.collapsed span {
-        display: none;
-      }
-
-      .sidebar-item.collapsed {
-        justify-content: center;
-        padding: 10px 0;
-      }
-
-      /* Document Viewer Area */
-      #viewer {
-        flex: 1;
-        background: #EDEFF1;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        overflow: auto;
-        position: relative;
-      }
-
-      #viewer.empty {
-        flex-direction: column;
-        text-align: center;
-        padding: 48px 24px;
-      }
-
-      .empty-icon {
-        width: 64px;
-        height: 64px;
-        opacity: 0.4;
-        margin-bottom: 16px;
-      }
-
-      .empty-title {
-        font-size: 20px;
-        font-weight: 600;
-        color: #374151;
-        margin-bottom: 6px;
-      }
-
-      .empty-subtitle {
-        font-size: 14px;
-        color: #6B7280;
-        margin-bottom: 24px;
-      }
-
-      .empty-btn {
-        padding: 10px 20px;
-        border: none;
-        border-radius: 6px;
-        background: var(--brand-river);
-        color: var(--brand-white);
-        font-size: 14px;
-        font-weight: 600;
-        cursor: pointer;
-        transition: background 0.15s ease;
-      }
-
-      .empty-btn:hover {
-        background: var(--brand-flow);
-      }
-
-      #doc-viewport {
-        background: var(--brand-white);
-        box-shadow: 0 2px 20px rgba(0, 0, 0, 0.15);
-        border-radius: var(--border-radius);
-        overflow: hidden;
-        max-width: 100%;
-        max-height: 100%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-
-      #pdf-canvas {
-        display: block;
-        margin: 0 auto;
-        transition: transform 0.2s ease;
-      }
-
-      /* Toolbar Overlay (top of viewer) */
-      #viewer-toolbar {
-        position: absolute;
-        top: 12px;
-        left: 50%;
-        transform: translateX(-50%);
-        background: rgba(255, 255, 255, 0.9);
-        backdrop-filter: blur(8px);
-        border: 1px solid rgba(0, 0, 0, 0.08);
-        border-radius: 24px;
-        padding: 6px 10px;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        box-shadow: var(--shadow-md);
-        z-index: 50;
-        opacity: 0;
-        visibility: hidden;
-        transition: opacity 0.2s ease, visibility 0.2s ease;
-      }
-
-      #viewer:hover #viewer-toolbar,
-      #viewer-toolbar.visible {
-        opacity: 1;
-        visibility: visible;
-      }
-
-      .viewer-btn {
-        width: 34px;
-        height: 34px;
-        border: none;
-        border-radius: 8px;
-        background: transparent;
-        color: #374151;
-        cursor: pointer;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 16px;
-        transition: background 0.15s ease, color 0.15s ease;
-      }
-
-      .viewer-btn:hover {
-        background: #EEF1F5;
-        color: var(--brand-navy);
-      }
-
-      .viewer-btn.active {
-        background: var(--brand-river);
-        color: var(--brand-white);
-      }
-
-      .viewer-separator {
-        width: 1px;
-        height: 20px;
-        background: #D1D5DB;
-        margin: 0 4px;
-      }
-
-      .zoom-display {
-        font-size: 13px;
-        font-weight: 600;
-        color: #374151;
-        padding: 0 8px;
-        min-width: 44px;
-        text-align: center;
-      }
-
-      /* Bottom Status Bar */
-      #statusbar {
-        height: var(--statusbar-height);
-        background: var(--brand-white);
-        border-top: 1px solid #E3E7EC;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 0 16px;
-        font-size: 12px;
-        color: #6B7280;
-        z-index: 100;
-      }
-
-      .status-left,
-      .status-right {
-        display: flex;
-        align-items: center;
-        gap: 16px;
-      }
-
-      .page-info {
-        font-weight: 600;
-        color: #1F2933;
-      }
-
-      .page-info span {
-        color: var(--brand-river);
-        font-weight: 700;
-      }
-
-      .zoom-controls {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-      }
-
-      .zoom-btn {
-        width: 28px;
-        height: 28px;
-        border: 1px solid #D1D5DB;
-        border-radius: 6px;
-        background: #FAFAFA;
-        color: #374151;
-        cursor: pointer;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 14px;
-        transition: all 0.15s ease;
-      }
-
-      .zoom-btn:hover {
-        background: #EEF1F5;
-        border-color: var(--brand-river);
-        color: var(--brand-river);
-      }
-
-      /* Scrollbar Styling */
-      ::-webkit-scrollbar {
-        width: 8px;
-        height: 8px;
-      }
-
-      ::-webkit-scrollbar-track {
-        background: transparent;
-      }
-
-      ::-webkit-scrollbar-thumb {
-        background: #C9CED6;
-        border-radius: 4px;
-      }
-
-      ::-webkit-scrollbar-thumb:hover {
-        background: #8A93A0;
-      }
-
-      /* Animations */
-      @keyframes fadeIn {
-        from { opacity: 0; transform: translateY(10px); }
-        to { opacity: 1; transform: translateY(0); }
-      }
-
-      .fade-in {
-        animation: fadeIn 0.3s ease forwards;
-      }
-
-      /* Responsive */
-      @media (max-width: 768px) {
-        #sidebar {
-          position: absolute;
-          z-index: 200;
-          box-shadow: var(--shadow-md);
-        }
-        #sidebar.collapsed {
-          width: 0;
-          overflow: hidden;
-          border-right: none;
-        }
-        #viewer-toolbar {
-          bottom: 12px;
-          top: auto;
-          transform: translateX(-50%);
-          border-radius: 16px;
-        }
-      }
-
-      /* File Picker */
-      #file-picker {
-        display: none;
-      }
-    </style>
-  </head>
-  <body>
-    <div id="app">
-      <!-- Top App Bar -->
-      <header id="topbar">
-        <div id="topbar-left">
-          <div class="brand">
-            <img src="../assets/brand/puthiflow-mark.svg" alt="PuthiFlow" aria-hidden="true" />
-            <span>PuthiFlow</span>
-          </div>
-        </div>
-        <div id="topbar-actions">
-          <button class="btn-icon" title="Minimize" aria-label="Minimize">─</button>
-          <button class="btn-icon" title="Maximize" aria-label="Maximize">□</button>
-          <button class="btn-icon primary" title="Open PDF" aria-label="Open PDF" onclick="openFileDialog()">＋</button>
-        </div>
-      </header>
-
-      <!-- Main Content -->
-      <div id="main">
-        <!-- Left Sidebar -->
-        <aside id="sidebar">
-          <div id="sidebar-header">
-            <span class="sidebar-title">ডকুমেন্ট</span>
-            <button class="sidebar-toggle" id="sidebar-toggle" aria-label="Collapse sidebar">◀</button>
-          </div>
-          <nav class="sidebar-list">
-            <button class="sidebar-item active" title="বছু">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
-              <span>বছু</span>
-            </button>
-            <button class="sidebar-item" title="নবীন">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/></svg>
-              <span>নবীন</span>
-            </button>
-            <button class="sidebar-item" title="সাম্প্রতিক">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="15" cy="7" r="4"/><polyline points="10 20 15 15 20 20"/></svg>
-              <span>সাম্প্রতিক</span>
-            </button>
-            <button class="sidebar-item" title="ফেভারিট">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
-              <span>ফেভারিট</span>
-            </button>
-          </nav>
-        </aside>
-
-        <!-- Document Viewer -->
-        <div id="viewer" class="empty">
-          <div class="empty-icon">
-            <svg viewBox="0 0 64 64" fill="none" stroke="#C9CED6" stroke-width="2"><rect x="8" y="8" width="48" height="64" rx="4" ry="4"/><path d="M16 24h32M16 32h24M16 40h16"/></svg>
-          </div>
-          <div class="empty-title">কোনো ডকুমেন্ট খোলা নেই</div>
-          <div class="empty-subtitle">পিডিএফ ফাইল খোলার জন্য নিচের বাটনে ক্লিক করুন</div>
-          <button class="empty-btn" onclick="openFileDialog()">পিডিএফ ফাইল খুলুন</button>
-        </div>
-
-        <div id="doc-viewport" style="display:none;">
-          <canvas id="pdf-canvas"></canvas>
-        </div>
-
-        <!-- Viewer Toolbar Overlay -->
-        <div id="viewer-toolbar">
-          <button class="viewer-btn" title="Zoom Out" aria-label="Zoom Out" onclick="zoomOut()">−</button>
-          <button class="viewer-btn" title="Zoom In" aria-label="Zoom In" onclick="zoomIn()">＋</button>
-          <div class="viewer-separator"></div>
-          <button class="viewer-btn" title="Fit Width" aria-label="Fit Width" onclick="fitWidth()">⤢</button>
-          <div class="viewer-separator"></div>
-          <div class="zoom-display" id="zoom-display">100%</div>
-          <div class="viewer-separator"></div>
-          <button class="viewer-btn" title="Rotate Left" aria-label="Rotate Left" onclick="rotateLeft()">↺</button>
-          <button class="viewer-btn" title="Rotate Right" aria-label="Rotate Right" onclick="rotateRight()">↻</button>
-          <div class="viewer-separator"></div>
-          <button class="viewer-btn" title="Download" aria-label="Download" onclick="downloadPdf()">↓</button>
-          <button class="viewer-btn" title="Print" aria-label="Print" onclick="printPdf()">⎙</button>
-        </div>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PuthiFlow — Your Documents. Your Flow.</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/brand/puthiflow-mark.svg" />
+  <link rel="stylesheet" href="./vendor/pdfjs/web/pdf_viewer.css" />
+  <style>
+    :root{--navy:#06264D;--ink:#0A2547;--river:#078FCB;--flow:#1767E8;--orange:#FF9A32;--paper:#F7F9FC;--line:#DCE6F1;}
+    *{box-sizing:border-box;margin:0;padding:0}
+    html,body,#app{height:100%;width:100%;overflow:hidden}
+    body{font-family:"Segoe UI","Nirmala UI","Vrinda","Kalpurush","SolaimanLipi","Noto Sans Bengali","Noto Sans",Arial,sans-serif;background:#E9EDF2;color:#1f2f42}
+    #app{display:flex;flex-direction:column}
+    #topbar{height:56px;background:linear-gradient(180deg,#0A2F5A,#06264D);color:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 14px;box-shadow:0 2px 10px rgba(0,0,0,.12)}
+    .brand{display:flex;align-items:center;gap:10px}.brand img{width:30px;height:30px}.brand .name{font-size:18px;font-weight:700}.brand .tag{font-size:11px;color:rgba(255,255,255,.75);margin-left:8px}
+    .btn-primary{border:none;background:var(--river);color:#fff;padding:9px 14px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer}
+    .btn-primary:hover{background:var(--flow)}
+    #main{flex:1;display:flex;min-height:0}
+    #sidebar{width:220px;background:#F8FAFC;border-right:1px solid var(--line);display:flex;flex-direction:column}
+    #sidebar-header{padding:14px 16px;font-size:13px;font-weight:700;color:#36506F;border-bottom:1px solid #E4EAF1;background:#fff}
+    .sidebar-list{padding:10px;display:flex;flex-direction:column;gap:4px}
+    .sidebar-item{border:none;background:transparent;color:#334A63;padding:10px;border-radius:8px;text-align:left;cursor:pointer;font-size:13px}
+    .sidebar-item:hover{background:#EDF3F9}.sidebar-item.active{background:#E7F2FA;color:#0A5FA8;font-weight:600}
+    .sidebar-footer{margin-top:auto;padding:14px 16px;border-top:1px solid #E4EAF1;font-size:11px;color:#6B7C90;background:#fff;line-height:1.5}
+    #viewer-wrap{flex:1;min-width:0;display:flex;flex-direction:column}
+    #toolbar{min-height:56px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:8px 12px;flex-wrap:wrap}
+    .tool-btn{height:32px;min-width:32px;padding:0 10px;border:1px solid #D7E1EC;background:#fff;color:#2E4057;border-radius:8px;cursor:pointer;font-size:12px}
+    .tool-btn:hover{background:#F5F8FB;border-color:#BFD3E8}.tool-btn.active{background:#E8F2FF;border-color:#7CB3EA;color:#0A56A3}
+    .tool-btn:disabled{opacity:.45;cursor:default}
+    .tool-sep{width:1px;height:22px;background:#DDE5EE;margin:0 2px}
+    .zoom-label{min-width:52px;text-align:center;font-size:12px;font-weight:600;color:#3A4E66}
+    #file-name{margin-left:auto;font-size:12px;color:#5B6D82;max-width:24%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+    #search-box{display:flex;align-items:center;gap:6px;margin-left:4px}
+    #search-input{height:32px;width:180px;border:1px solid #D7E1EC;border-radius:8px;padding:0 10px;font-size:12px;font-family:inherit}
+    #search-count{font-size:11px;color:#5D6F84;min-width:44px}
+    #viewerContainer{flex:1;overflow:auto;position:absolute;inset:56px 0 38px 0;background:#E9EDF2}
+    #viewer-wrap{position:relative}
+    #viewer.pdfViewer{padding:16px 0}
+    .empty-state{position:absolute;inset:56px 0 38px 0;display:flex;align-items:center;justify-content:center;padding:24px;pointer-events:none}
+    .empty-card{pointer-events:auto;text-align:center;max-width:500px;color:#50657D}
+    .empty-icon{width:84px;height:84px;margin:0 auto 16px;border-radius:20px;background:linear-gradient(180deg,#F6FAFF,#EAF2FA);border:1px solid #D8E6F3;display:flex;align-items:center;justify-content:center;color:#5A88B5;font-size:34px}
+    .empty-card h2{font-size:20px;color:#1F3650;margin-bottom:8px}.empty-card p{font-size:13px;line-height:1.7;margin-bottom:18px;color:#5D7188}
+    #statusbar{height:38px;background:#fff;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 14px;font-size:12px;color:#5D6F84;position:absolute;left:0;right:0;bottom:0}
+    #statusbar strong{color:#23415F}
+    #file-picker{display:none}
+    .modal-backdrop{position:fixed;inset:0;background:rgba(10,20,35,.35);display:none;align-items:center;justify-content:center;z-index:100}
+    .modal{background:#fff;border-radius:12px;width:min(560px,92vw);box-shadow:0 20px 50px rgba(0,0,0,.2);overflow:hidden}
+    .modal-header{padding:14px 16px;font-weight:700;color:#17324F;border-bottom:1px solid #E6EDF5;display:flex;justify-content:space-between;align-items:center}
+    .modal-body{padding:16px}.modal-body p{font-size:12px;color:#5B6D82;margin-bottom:10px}
+    #sig-canvas{width:100%;height:220px;border:1px solid #CAD7E5;border-radius:8px;background:#fff;touch-action:none;cursor:crosshair}
+    .modal-actions{padding:12px 16px;border-top:1px solid #E6EDF5;display:flex;gap:8px;justify-content:flex-end}
+    .btn-secondary{border:1px solid #D7E1EC;background:#fff;color:#2E4057;padding:8px 12px;border-radius:8px;cursor:pointer;font-size:13px}
+    .note{font-size:11px;color:#6A7C90;padding:0 16px 12px}
+    .font-select{height:32px;border:1px solid #D7E1EC;border-radius:8px;padding:0 8px;font-size:12px;background:#fff;max-width:170px}
+    @media (max-width:1100px){#sidebar{display:none}#search-input{width:120px}#file-name{max-width:20%}}
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <div class="brand">
+        <img src="../assets/brand/puthiflow-mark.svg" alt="PuthiFlow" />
+        <div><span class="name">PuthiFlow</span><span class="tag">Your Documents. Your Flow.</span></div>
       </div>
-
-      <!-- Bottom Status Bar -->
-      <footer id="statusbar">
-        <div class="status-left">
-          <div class="page-info">পৃষ্ঠা <span id="page-current">1</span> / <span id="page-total">1</span></div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="btn-primary" id="btn-save" type="button">Save PDF</button>
+        <button class="btn-primary" id="btn-open" type="button">Open PDF</button>
+      </div>
+    </header>
+    <div id="main">
+      <aside id="sidebar">
+        <div id="sidebar-header">Documents</div>
+        <div class="sidebar-list">
+          <button class="sidebar-item active" id="nav-open" type="button">Open PDF</button>
+          <button class="sidebar-item" id="nav-sample" type="button">Open Sample PDF</button>
         </div>
-        <div class="status-right">
-          <div class="zoom-controls">
-            <button class="zoom-btn" onclick="zoomOut()">−</button>
-            <span id="status-zoom">100%</span>
-            <button class="zoom-btn" onclick="zoomIn()">＋</button>
+        <div class="sidebar-footer"><strong style="color:#23415F">PuthiFlow</strong><br/>Secure local PDF viewer & editor.<br/>Forms, text, draw, highlight, signature, search.<br/>Unicode/Bangla font support.</div>
+      </aside>
+      <section id="viewer-wrap">
+        <div id="toolbar">
+          <button class="tool-btn" id="btn-prev" disabled>◀</button>
+          <span class="zoom-label" id="page-indicator">0 / 0</span>
+          <button class="tool-btn" id="btn-next" disabled>▶</button>
+          <div class="tool-sep"></div>
+          <button class="tool-btn" id="btn-zoom-out" disabled>−</button>
+          <span class="zoom-label" id="zoom-label">100%</span>
+          <button class="tool-btn" id="btn-zoom-in" disabled>+</button>
+          <button class="tool-btn" id="btn-fit" disabled>Fit</button>
+          <div class="tool-sep"></div>
+          <button class="tool-btn active" id="tool-select" disabled>Select</button>
+          <button class="tool-btn" id="tool-text" disabled>Text</button>
+          <button class="tool-btn" id="tool-draw" disabled>Draw</button>
+          <button class="tool-btn" id="tool-highlight" disabled>Highlight</button>
+          <button class="tool-btn" id="tool-sign" disabled>Signature</button>
+          <select class="font-select" id="font-select" title="Text font (Unicode/Bangla supported)" disabled>
+            <optgroup label="Bangla Unicode">
+              <option value="Nirmala UI">Nirmala UI (Unicode)</option>
+              <option value="Vrinda">Vrinda (Unicode)</option>
+              <option value="Noto Sans Bengali">Noto Sans Bengali (Unicode)</option>
+              <option value="Kalpurush">Kalpurush (Unicode)</option>
+              <option value="SolaimanLipi">SolaimanLipi (Unicode)</option>
+              <option value="Siyam Rupali">Siyam Rupali (Unicode)</option>
+            </optgroup>
+            <optgroup label="Bangla Bijoy (Legacy)">
+              <option value="SutonnyMJ">SutonnyMJ (Bijoy)</option>
+              <option value="SutonnyOMJ">SutonnyOMJ (Bijoy)</option>
+              <option value="SutonnySushreeMJ">SutonnySushreeMJ (Bijoy)</option>
+              <option value="TonnyBanglaMJ">TonnyBanglaMJ (Bijoy)</option>
+            </optgroup>
+            <optgroup label="General">
+              <option value="Segoe UI">Segoe UI</option>
+              <option value="Arial">Arial</option>
+              <option value="Times New Roman">Times New Roman</option>
+            </optgroup>
+          </select>
+          <div class="tool-sep"></div>
+          <div id="search-box">
+            <input id="search-input" type="text" placeholder="Search text..." />
+            <button class="tool-btn" id="btn-search-prev" disabled>↑</button>
+            <button class="tool-btn" id="btn-search-next" disabled>↓</button>
+            <span id="search-count"></span>
+          </div>
+          <button class="tool-btn" id="btn-print" disabled>Print</button>
+          <div id="file-name">No document open</div>
+        </div>
+
+        <div id="viewerContainer">
+          <div id="viewer" class="pdfViewer"></div>
+        </div>
+        <div class="empty-state" id="empty-state">
+          <div class="empty-card">
+            <div class="empty-icon">📄</div>
+            <h2>Open a PDF to begin</h2>
+            <p>View, fill forms, add text notes, draw, highlight, sign, search, and save your PDF locally. Unicode text (Bangla/English etc.) is supported.</p>
+            <button class="btn-primary" id="btn-open-empty" type="button">Open PDF File</button>
           </div>
         </div>
-      </footer>
+
+        <footer id="statusbar">
+          <div>Page <strong id="page-current">0</strong> of <strong id="page-total">0</strong></div>
+          <div id="status-text">Ready</div>
+        </footer>
+      </section>
     </div>
+  </div>
 
-    <input type="file" id="file-picker" accept="application/pdf" />
+  <div class="modal-backdrop" id="sig-modal">
+    <div class="modal">
+      <div class="modal-header">
+        <span>Draw Signature</span>
+        <button class="btn-secondary" id="sig-close" type="button">Close</button>
+      </div>
+      <div class="modal-body">
+        <p>Draw your signature below. It will be inserted into the PDF (you can move/resize after placing).</p>
+        <canvas id="sig-canvas" width="1000" height="360"></canvas>
+      </div>
+      <div class="note">Tip: Use mouse or touch. Click "Insert Signature" then click on the page to place.</div>
+      <div class="modal-actions">
+        <button class="btn-secondary" id="sig-clear" type="button">Clear</button>
+        <button class="btn-primary" id="sig-insert" type="button">Insert Signature</button>
+      </div>
+    </div>
+  </div>
 
-    <script src="./renderer.js"></script>
-    <script>
-      // ========== State ==========
-      let scale = 1.0;
-      let rotation = 0;
-      let pageNum = 1;
-      let pageCount = 1;
-
-      // ========== DOM Elements ==========
-      const viewer = document.getElementById('viewer');
-      const emptyState = document.getElementById('viewer');
-      const docViewport = document.getElementById('doc-viewport');
-      const canvas = document.getElementById('pdf-canvas');
-      const zoomDisplay = document.getElementById('zoom-display');
-      const statusZoom = document.getElementById('status-zoom');
-      const pageCurrent = document.getElementById('page-current');
-      const pageTotal = document.getElementById('page-total');
-
-      // ========== File Dialog ==========
-      async function openFileDialog() {
-        const filePicker = document.getElementById('file-picker');
-        filePicker.value = '';
-        filePicker.click();
-
-        filePicker.onchange = async (e) => {
-          const file = e.target.files[0];
-          if (!file) return;
-          loadPdf(file);
-        };
-      }
-
-      // ========== PDF Loading ==========
-      async function loadPdf(file) {
-        try {
-          const arrayBuffer = await file.arrayBuffer();
-          const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
-          const pdfDoc = await loadingTask.promise;
-
-          pageCount = pdfDoc.numPages;
-          pageNum = 1;
-          scale = 1.0;
-          rotation = 0;
-
-          updateStatus();
-          renderPage(pageNum);
-
-          // Switch to viewer
-          viewer.classList.remove('empty');
-          docViewport.style.display = 'flex';
-        } catch (err) {
-          console.error('Failed to load PDF:', err);
-          alert('পিডিএফ লোড করতে ব্যর্থ হল: ' + err.message);
-        }
-      }
-
-      // ========== Render Page ==========
-      async function renderPage(num) {
-        if (!window.pdfDoc) return;
-
-        const page = await window.pdfDoc.getPage(num);
-        const viewport = page.getViewport({ scale: scale, rotation: rotation });
-
-        canvas.height = viewport.height;
-        canvas.width = viewport.width;
-
-        const renderContext = {
-          canvasContext: canvas.getContext('2d'),
-          viewport: viewport
-        };
-
-        const renderTask = page.render(renderContext);
-        await renderTask.promise;
-
-        pageCurrent.textContent = num;
-        updateStatus();
-      }
-
-      // ========== Zoom ==========
-      function zoomIn() {
-        scale = Math.min(scale + 0.25, 3.0);
-        renderPage(pageNum);
-      }
-
-      function zoomOut() {
-        scale = Math.max(scale - 0.25, 0.5);
-        renderPage(pageNum);
-      }
-
-      function fitWidth() {
-        if (!window.pdfDoc) return;
-        const viewerWidth = docViewport.clientWidth - 40;
-        const page = window.pdfDoc.getPage(pageNum);
-        const viewport = page.getViewport({ scale: 1, rotation: rotation });
-        scale = viewerWidth / viewport.width;
-        renderPage(pageNum);
-      }
-
-      // ========== Rotate ==========
-      function rotateLeft() {
-        rotation = (rotation - 90 + 360) % 360;
-        renderPage(pageNum);
-      }
-
-      function rotateRight() {
-        rotation = (rotation + 90) % 360;
-        renderPage(pageNum);
-      }
-
-      // ========== Download / Print ==========
-      function downloadPdf() {
-        const link = document.createElement('a');
-        link.download = 'document.pdf';
-        link.href = canvas.toDataURL();
-        link.click();
-      }
-
-      function printPdf() {
-        window.print();
-      }
-
-      // ========== Status Update ==========
-      function updateStatus() {
-        zoomDisplay.textContent = Math.round(scale * 100) + '%';
-        statusZoom.textContent = Math.round(scale * 100) + '%';
-        pageCurrent.textContent = pageNum;
-        pageTotal.textContent = pageCount;
-      }
-
-      // ========== Sidebar Toggle ==========
-      document.getElementById('sidebar-toggle').addEventListener('click', () => {
-        document.getElementById('sidebar').classList.toggle('collapsed');
-      });
-
-      // ========== Expose to Preload / Global ==========
-      window.puthiflowViewer = {
-        loadPdf,
-        renderPage,
-        zoomIn,
-        zoomOut,
-        fitWidth,
-        rotateLeft,
-        rotateRight,
-        updateStatus
-      };
-
-      // ========== Make pdfjsLib available globally ==========
-      // pdfjsLib is loaded via renderer.js or main process
-    </script>
-  </body>
+  <input type="file" id="file-picker" accept="application/pdf,.pdf" />
+  <script type="module" src="./renderer.js"></script>
+</body>
 </html>
