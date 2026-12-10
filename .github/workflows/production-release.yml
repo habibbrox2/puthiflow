@@ -1,10 +1,10 @@
-name: Production Release
+name: Prepare Production Release
 
 on:
   workflow_dispatch:
     inputs:
       bump_type:
-        description: 'Automatically increment the package version'
+        description: 'Version increment'
         required: true
         default: patch
         type: choice
@@ -13,53 +13,44 @@ on:
           - minor
           - major
       prerelease:
-        description: 'Mark this release as a prerelease'
+        description: 'Mark the resulting GitHub release as a prerelease'
         required: true
         default: false
         type: boolean
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
-  group: production-release
+  group: prepare-production-release
   cancel-in-progress: false
 
-env:
-  NODE_VERSION: '24.x'
-
 jobs:
-  version:
-    name: Increment version and create release tag
+  prepare:
+    name: Prepare version bump pull request
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      tag: ${{ steps.version.outputs.tag }}
     steps:
       - name: Checkout main
         uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version: '24.x'
 
-      - name: Validate release source
+      - name: Validate repository state
         run: |
           set -euo pipefail
-          test "${GITHUB_REF}" = "refs/heads/main" || {
-            echo "::error::Production releases must be dispatched from main."
-            exit 1
-          }
           git pull --ff-only origin main
           git ls-files --error-unmatch package-lock.json >/dev/null
 
-      - name: Automatically increment package version
+      - name: Increment package version
         id: version
         env:
           BUMP_TYPE: ${{ inputs.bump_type }}
@@ -75,134 +66,22 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Commit version and push release tag
-        env:
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-          RELEASE_TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package.json package-lock.json
-          git commit -m "chore(release): $RELEASE_TAG"
-          git tag -a "$RELEASE_TAG" -m "PuthiFlow $RELEASE_TAG"
-          git push origin HEAD:main
-          git push origin "$RELEASE_TAG"
-
-  build-portable:
-    name: Build Windows Portable
-    needs: version
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout release tag
-        uses: actions/checkout@v4
+      - name: Create or update version bump pull request
+        uses: peter-evans/create-pull-request@v7
         with:
-          ref: ${{ needs.version.outputs.tag }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+          base: main
+          branch: release/version-bump
+          delete-branch: true
+          commit-message: "chore(release): ${{ steps.version.outputs.tag }}"
+          title: "chore(release): ${{ steps.version.outputs.tag }}"
+          body: |
+            ## Automated production version bump
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
+            - Version: ${{ steps.version.outputs.version }}
+            - Tag to publish after merge: ${{ steps.version.outputs.tag }}
+            - Release channel: ${{ inputs.prerelease && 'prerelease' || 'stable' }}
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build portable application
-        run: npm run make
-
-      - name: Package portable ZIP
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $source = 'dist/PuthiFlow-win32-x64'
-          if (-not (Test-Path "$source/PuthiFlow.exe")) {
-            throw 'Portable executable was not produced.'
-          }
-          Compress-Archive -Path "$source/*" -DestinationPath 'PuthiFlow-Portable-Windows-x64.zip' -CompressionLevel Optimal
-
-      - name: Upload portable release artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: puthiflow-portable
-          path: PuthiFlow-Portable-Windows-x64.zip
-          if-no-files-found: error
-          retention-days: 7
-
-  build-installer:
-    name: Build Windows NSIS Installer
-    needs: version
-    runs-on: windows-latest
-    timeout-minutes: 40
-    steps:
-      - name: Checkout release tag
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.version.outputs.tag }}
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      # Avoid Windows symlink privilege failures while extracting unused macOS
-      # signing tools from electron-builder's winCodeSign cache.
-      - name: Build NSIS installer (unsigned)
-        run: npx electron-builder --win --x64 --publish never --config.win.signAndEditExecutable=false
-
-      - name: Verify installer output
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $installer = Get-ChildItem 'installer/PuthiFlow-Setup-*.exe' -File
-          if (-not $installer) { throw 'NSIS installer was not produced.' }
-          Get-FileHash $installer.FullName -Algorithm SHA256
-
-      - name: Upload installer release artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: puthiflow-installer
-          path: installer/PuthiFlow-Setup-*.exe
-          if-no-files-found: error
-          retention-days: 7
-
-  publish:
-    name: Publish GitHub Production Release
-    needs: [version, build-portable, build-installer]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Download portable artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: puthiflow-portable
-          path: release-assets
-
-      - name: Download installer artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: puthiflow-installer
-          path: release-assets
-
-      - name: Generate SHA-256 checksums
-        working-directory: release-assets
-        run: sha256sum * > SHA256SUMS.txt
-
-      - name: Publish GitHub Production Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.version.outputs.tag }}
-          name: PuthiFlow ${{ needs.version.outputs.tag }}
-          files: release-assets/*
-          generate_release_notes: true
-          draft: false
-          prerelease: ${{ inputs.prerelease }}
-          fail_on_unmatched_files: true
-          make_latest: ${{ inputs.prerelease && 'false' || 'true' }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            This PR updates `package.json` and `package-lock.json`.
+            CI must pass before merging. The production release workflow runs only after this PR is merged.
+          labels: release
