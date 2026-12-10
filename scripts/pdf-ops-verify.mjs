@@ -441,6 +441,104 @@ try {
   }
   check("imagesToPdf rejects corrupt image bytes", corruptImageRejected);
 
+  // -------- interactive forms --------
+  const formDoc = await PDFDocument.create();
+  const formPage1 = formDoc.addPage([595, 842]);
+  const formPage2 = formDoc.addPage([595, 842]);
+  const form = formDoc.getForm();
+
+  const nameField = form.createTextField("fullName");
+  nameField.setText("Asha Rahman");
+  nameField.addToPage(formPage1, { x: 60, y: 700, width: 300, height: 24 });
+
+  const agreeField = form.createCheckBox("agree");
+  agreeField.addToPage(formPage1, { x: 60, y: 660, width: 18, height: 18 });
+  agreeField.check();
+
+  const colorField = form.createRadioGroup("color");
+  colorField.addOptionToPage("red", formPage1, { x: 120, y: 660, width: 18, height: 18 });
+  colorField.addOptionToPage("blue", formPage1, { x: 160, y: 660, width: 18, height: 18 });
+  colorField.select("red");
+
+  const countryField = form.createDropdown("country");
+  countryField.setOptions(["Bangladesh", "India", "Nepal"]);
+  countryField.select("Nepal");
+  countryField.addToPage(formPage1, { x: 220, y: 660, width: 160, height: 24 });
+
+  const noteField = form.createTextField("note");
+  noteField.setText("Second page note");
+  noteField.addToPage(formPage2, { x: 60, y: 700, width: 300, height: 80 });
+
+  const fillable = await formDoc.save();
+  const described = await ops.readFormFields(fillable);
+  const byName = new Map(described.fields.map((field) => [field.name, field]));
+
+  check("readFormFields finds every field", described.fields.length === 5, String(described.fields.length));
+  check(
+    "readFormFields classifies field types",
+    byName.get("fullName")?.type === "text" &&
+      byName.get("agree")?.type === "checkbox" &&
+      byName.get("color")?.type === "radio" &&
+      byName.get("country")?.type === "dropdown",
+    described.fields.map((field) => `${field.name}:${field.type}`).join(",")
+  );
+  check(
+    "readFormFields reads pre-filled values",
+    byName.get("fullName")?.value === "Asha Rahman" &&
+      byName.get("agree")?.value === true &&
+      byName.get("color")?.value === "red" &&
+      Array.isArray(byName.get("country")?.value) &&
+      byName.get("country").value[0] === "Nepal",
+    JSON.stringify(described.json)
+  );
+  check(
+    "readFormFields maps fields to their pages",
+    byName.get("fullName")?.page === 1 && byName.get("note")?.page === 2,
+    `${byName.get("fullName")?.page}/${byName.get("note")?.page}`
+  );
+  check(
+    "readFormFields keeps widget rectangles",
+    byName.get("fullName")?.rect &&
+      Math.round(byName.get("fullName").rect.width) >= 300 &&
+      Math.round(byName.get("fullName").rect.width) <= 302,
+    JSON.stringify(byName.get("fullName")?.rect)
+  );
+  check(
+    "readFormFields exports name/value pairs",
+    described.json.fullName === "Asha Rahman" &&
+      described.json.agree === true &&
+      described.json.color === "red",
+    JSON.stringify(described.json)
+  );
+  check(
+    "readFormFields reports no fields for a plain PDF",
+    (await ops.readFormFields(base)).fields.length === 0
+  );
+
+  const flattened = await ops.flattenForm(fillable);
+  const flattenedDoc = await PDFDocument.load(flattened);
+  check("flattenForm keeps the page count", flattenedDoc.getPageCount() === 2);
+  check(
+    "flattenForm removes every interactive field",
+    flattenedDoc.getForm().getFields().length === 0,
+    String(flattenedDoc.getForm().getFields().length)
+  );
+  check(
+    "flattenForm paints the field values into the page",
+    decodedStreams(flattened)
+      .toUpperCase()
+      .includes(Buffer.from("Asha Rahman", "latin1").toString("hex").toUpperCase()),
+    "content stream search"
+  );
+
+  let emptyFormRejected = false;
+  try {
+    await ops.flattenForm(base);
+  } catch (err) {
+    emptyFormRejected = /no form fields/i.test(err.message);
+  }
+  check("flattenForm rejects a PDF without form fields", emptyFormRejected);
+
   // -------- errors --------
   let corruptRejected = false;
   try {

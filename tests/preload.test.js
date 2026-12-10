@@ -50,6 +50,7 @@ describe("exposed API surface", () => {
       "readImageBuffer",
       "saveImage",
       "saveImages",
+      "saveJson",
       "savePdf",
       "setShellIntegration",
     ]);

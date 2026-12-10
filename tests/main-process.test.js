@@ -160,6 +160,7 @@ describe("IPC registration", () => {
       "puthiflow:read-image-buffer",
       "puthiflow:save-image",
       "puthiflow:save-images",
+      "puthiflow:save-json",
       "puthiflow:save-pdf",
       "puthiflow:shell-set",
       "puthiflow:shell-status",
@@ -306,6 +307,28 @@ describe("IPC registration", () => {
     const handler = mockHandlers.get("puthiflow:save-pdf");
     await expect(handler(trustedEvent, { defaultPath: "x.pdf" })).rejects.toThrow(/valid PDF data/i);
     await expect(handler(trustedEvent, null)).rejects.toThrow(/valid PDF data/i);
+  });
+
+  test("save-json writes UTF-8 text and appends a .json extension", async () => {
+    const handler = mockHandlers.get("puthiflow:save-json");
+    const noExt = path.join(tmpDir, "form-data-no-ext");
+    mockDialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: noExt });
+    const text = JSON.stringify({ fullName: "Asha Rahman" }, null, 2);
+
+    const result = await handler(trustedEvent, { defaultPath: "form-data.json", text });
+
+    const expected = `${noExt}.json`;
+    expect(result).toEqual({ canceled: false, filePath: expected });
+    expect(fs.readFileSync(expected, "utf8")).toBe(text);
+  });
+
+  test("save-json rejects missing or oversized payloads", async () => {
+    const handler = mockHandlers.get("puthiflow:save-json");
+    await expect(handler(trustedEvent, { defaultPath: "x.json" })).rejects.toThrow(/form data/i);
+    await expect(handler(trustedEvent, null)).rejects.toThrow(/form data/i);
+    await expect(
+      handler(trustedEvent, { defaultPath: "x.json", text: "x".repeat(5 * 1024 * 1024 + 1) })
+    ).rejects.toThrow(/too large/i);
   });
 
   test("save-image writes PNG bytes and appends a .png extension", async () => {

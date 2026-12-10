@@ -13,13 +13,16 @@ import {
 import {
   addImageStamp,
   deletePage,
+  flattenForm,
   imagesToPdf,
   insertPdfPages,
   mergePdfs,
+  readFormFields,
   replacePage,
   rotatePage,
 } from "./pdf-ops.js";
 import { createModeController, MODE_EDITOR, MODE_VIEW } from "./mode-controller.js";
+import { formatFieldValue } from "./form-fields.js";
 import {
   constrainStampBox,
   moveStampBox,
@@ -68,9 +71,11 @@ const state = {
   scale: 1.0,
   lastQuery: "",
   isSearching: false,
-  pendingSignatureDataUrl: null,
   pendingStampBytes: null,
   pendingStampType: null,
+  pendingStampKind: "image",
+  formFields: [],
+  formScanned: false,
   editorMode: "select",
   workspaceMode: "view",
   dirty: false,
@@ -356,10 +361,16 @@ function updateUi() {
     el.fontSelect,
     el.textSize,
     el.textColor,
+    el.formScan,
   ];
   for (const node of editorTools) {
     if (node) node.disabled = !hasDoc || !editing;
   }
+
+  // Export/flatten need at least one fillable field on top of an open document.
+  const canUseForm = hasDoc && editing && formHasFillable(state.formFields);
+  if (el.formExport) el.formExport.disabled = !canUseForm;
+  if (el.formFlatten) el.formFlatten.disabled = !canUseForm;
 
   // Save is allowed in either mode when a doc is open (so edits can be persisted).
   if (el.btnSave) el.btnSave.disabled = !hasDoc;
@@ -519,7 +530,8 @@ function applyEditorMode(tool) {
       toast("True strikeout editing is not supported by this engine yet; marked with highlight.");
       break;
     case "signature":
-      setEditorMode(T.STAMP);
+      // Placement is handled by the app's stamp overlay, not pdf.js' editor.
+      setEditorMode(T.NONE);
       openSignatureModal();
       setStatus("Signature mode: draw a signature, then place it on the page");
       break;
@@ -560,6 +572,10 @@ async function destroyCurrentDocument() {
   state.isSearching = false;
   state.lastQuery = "";
   state.pendingStampBytes = null;
+  state.pendingStampType = null;
+  state.pendingStampKind = "image";
+  state.formFields = [];
+  state.formScanned = false;
   markDirty(false);
 
   if (pdfViewer) pdfViewer.setDocument(null);
@@ -638,6 +654,9 @@ async function loadPdfFromArrayBuffer(arrayBuffer, name, filePath = null, option
   updateUi();
   setStatus(`Opened: ${state.fileName}`);
   markDirty(false);
+  renderFormPanel();
+  // Detect fields in the background; a scan failure must never block the open.
+  void scanFormFields({ silent: true });
   return true;
 }
 
@@ -830,6 +849,228 @@ async function savePdf() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Forms                                                              */
+/* ------------------------------------------------------------------ */
+
+function formHasFillable(fields) {
+  return (fields || []).some(
+    (field) => field.type !== "button" && field.type !== "signature"
+  );
+}
+
+/**
+ * Repaints the Forms sidebar from `state.formFields`. The panel is the only
+ * place the form inventory lives, so keeping it in sync is a single call.
+ */
+function renderFormPanel() {
+  const fields = state.formFields || [];
+  const hasFields = fields.length > 0;
+  const hasDoc = Boolean(state.pdfDoc);
+
+  if (el.formSummary) {
+    if (!state.formScanned || !hasDoc) {
+      el.formSummary.hidden = true;
+      el.formSummary.textContent = "";
+    } else if (!hasFields) {
+      el.formSummary.hidden = false;
+      el.formSummary.textContent = "No fillable fields found in this PDF.";
+    } else {
+      el.formSummary.hidden = false;
+      const fillable = fields.filter(
+        (field) => field.type !== "button" && field.type !== "signature"
+      ).length;
+      el.formSummary.textContent =
+        `${fields.length} field${fields.length === 1 ? "" : "s"} found` +
+        (fillable !== fields.length ? ` · ${fillable} fillable` : "");
+    }
+  }
+
+  const actionsEnabled = hasDoc && hasFields;
+  if (el.formExport) el.formExport.disabled = !actionsEnabled;
+  if (el.formFlatten) el.formFlatten.disabled = !actionsEnabled;
+
+  const list = el.formFieldList;
+  if (!list) return;
+  list.textContent = "";
+  if (!hasFields) {
+    list.hidden = true;
+    return;
+  }
+  list.hidden = false;
+  for (const field of fields) {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "form-field-item";
+    button.dataset.fieldName = field.name;
+
+    const head = document.createElement("span");
+    head.className = "form-field-head";
+    const type = document.createElement("span");
+    type.className = "form-field-type";
+    type.textContent = field.label || "Field";
+    const page = document.createElement("span");
+    page.className = "form-field-page";
+    page.textContent = field.page ? `Page ${field.page}` : "Any page";
+    head.append(type, page);
+
+    const name = document.createElement("span");
+    name.className = "form-field-name";
+    name.textContent = field.name;
+
+    const value = document.createElement("span");
+    value.className = "form-field-value";
+    value.textContent = formatFieldValue(field);
+
+    button.append(head, name, value);
+    button.addEventListener("click", () => focusFormField(field));
+    item.appendChild(button);
+    list.appendChild(item);
+  }
+}
+
+/** Flags the document dirty when the user types/toggles a live form widget. */
+function handleFormFieldEdit(event) {
+  const target = event.target;
+  if (!target || typeof target.closest !== "function") return;
+  if (!target.closest(".annotationLayer")) return;
+  markDirty(true);
+  setStatus("Form field updated");
+}
+
+/** Jumps to the page that holds the field; the widget itself stays live. */
+function focusFormField(field) {
+  if (!field || !pdfViewer) return;
+  if (field.page && field.page >= 1) pdfViewer.currentPageNumber = field.page;
+  closeSidebar();
+  const label = field.label || "Field";
+  setStatus(`${label}: ${field.name}`);
+}
+
+/**
+ * Detects fields. The fast path reuses `sourceBytes` (identical to the file
+ * right after a load), while `fresh` re-reads the working bytes so pdf.js'
+ * in-memory edits are reflected in the list.
+ */
+async function scanFormFields({ silent = false, fresh = false } = {}) {
+  if (!state.pdfDoc) {
+    state.formFields = [];
+    state.formScanned = false;
+    renderFormPanel();
+    return;
+  }
+  const token = state.loadToken;
+  if (!silent) showBusy("Scanning form fields…");
+  try {
+    const bytes =
+      !fresh && state.sourceBytes && state.sourceBytes.byteLength
+        ? state.sourceBytes.slice()
+        : await getWorkingBytes();
+    const result = await readFormFields(bytes);
+    if (token !== state.loadToken) return;
+    state.formFields = Array.isArray(result.fields) ? result.fields : [];
+    state.formScanned = true;
+    renderFormPanel();
+    if (!silent) {
+      if (state.formFields.length) {
+        const count = state.formFields.length;
+        setStatus(`Found ${count} form field${count === 1 ? "" : "s"}`);
+        toast(`${count} form field${count === 1 ? "" : "s"} detected`);
+      } else {
+        setStatus("No fillable form fields found");
+        toast("This PDF has no interactive form fields");
+      }
+    }
+  } catch (err) {
+    state.formFields = [];
+    state.formScanned = true;
+    renderFormPanel();
+    if (!silent) {
+      const message = err && err.message ? err.message : String(err);
+      setStatus(`Could not read form fields: ${message}`);
+      toast(`Could not read the form: ${message}`);
+    }
+  } finally {
+    if (!silent) hideBusy();
+  }
+}
+
+/**
+ * Exports the current field values (including anything typed into the viewer)
+ * as a JSON name/value map. Re-reads the working bytes so pdf.js' in-memory
+ * edits are included.
+ */
+async function exportFormJson() {
+  if (!state.pdfDoc) return;
+  showBusy("Reading form values…");
+  try {
+    const bytes = await getWorkingBytes();
+    const result = await readFormFields(bytes);
+    const json = result.json || {};
+    if (!Object.keys(json).length) {
+      setStatus("There are no field values to export");
+      toast("This form has no values to export");
+      return;
+    }
+    const text = JSON.stringify(json, null, 2);
+    const defaultPath = `${baseName()}-form-data.json`;
+
+    if (window.puthiflowApi && window.puthiflowApi.saveJson) {
+      const saved = await window.puthiflowApi.saveJson(defaultPath, text);
+      if (saved && !saved.canceled) {
+        setStatus(`Exported form data: ${saved.filePath || defaultPath}`);
+        toast(`Exported ${saved.filePath || defaultPath}`);
+      } else {
+        setStatus("Export canceled");
+      }
+      return;
+    }
+
+    const blob = new Blob([text], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = defaultPath;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    setStatus(`Exported form data: ${defaultPath}`);
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err);
+    setStatus(`Export failed: ${message}`);
+    toast(`Could not export form data: ${message}`);
+  } finally {
+    hideBusy();
+  }
+}
+
+/** Bakes filled values into the page and removes the interactive fields. */
+async function flattenFormDocument() {
+  if (!state.pdfDoc) return;
+  if (!formHasFillable(state.formFields)) {
+    toast("There are no fillable fields to flatten.");
+    return;
+  }
+  const confirmed = await showChoiceModal({
+    title: "Flatten form fields?",
+    message:
+      "Filled values become part of the page and the fields stop being editable. The file on disk is untouched until you save.",
+    options: [],
+    confirmLabel: "Flatten form",
+  });
+  if (!confirmed) return;
+
+  const page = pdfViewer ? pdfViewer.currentPageNumber : 1;
+  const ok = await applyStructuralOp("Flattening form.", (base) => flattenForm(base), {
+    page,
+    doneMessage: "Form flattened",
+  });
+  if (ok) {
+    state.formFields = [];
+    state.formScanned = true;
+    renderFormPanel();
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Search                                                             */
 /* ------------------------------------------------------------------ */
 
@@ -924,40 +1165,44 @@ function initSignaturePad() {
   window.addEventListener("touchend", end);
 }
 
+/**
+ * Arms click-to-place for an image or a drawn signature. The bytes travel
+ * through the same on-page stamp editor, so signatures get move/resize/rotate
+ * and are written with addImageStamp like any other image.
+ */
+function beginImagePlacement(bytes, mimeType, kind = "image") {
+  state.pendingStampBytes = bytes;
+  state.pendingStampType = mimeType;
+  state.pendingStampKind = kind;
+  if (el.viewerContainer) el.viewerContainer.classList.add("stamp-mode");
+  const noun = kind === "signature" ? "signature" : "image";
+  setStatus(`Click on the page where the ${noun} should be placed (Esc to cancel).`);
+  toast(`Click a page to place the ${noun}`);
+}
+
 async function insertSignature() {
   try {
+    if (!isEditorMode()) {
+      if (modeController) modeController.enterEditorMode();
+      if (!isEditorMode()) {
+        setStatus("Switch to Editor mode to add a signature.");
+        toast("Switch to Editor mode to add a signature.");
+        return;
+      }
+    }
     const dataUrl = el.sigCanvas.toDataURL("image/png");
-    state.pendingSignatureDataUrl = dataUrl;
-    setEditorMode(AnnotationEditorType.STAMP);
-    await placeSignatureOnCurrentPage(dataUrl);
+    const res = await fetch(dataUrl);
+    const bytes = new Uint8Array(await (await res.blob()).arrayBuffer());
     closeSignatureModal();
-    setStatus("Signature copied — paste it onto the page (Ctrl+V)");
-    toast("Signature ready — paste it on the page");
-    setActiveTool("select");
+    closeAllMenus();
+    cancelStampEditor({ silent: true });
+    stopTextDetection({ silent: true });
+    beginImagePlacement(bytes, "image/png", "signature");
   } catch (err) {
     const message = err && err.message ? err.message : String(err);
     setStatus(`Could not insert signature: ${message}`);
     toast(`Could not insert the signature: ${message}`);
   }
-}
-
-async function placeSignatureOnCurrentPage(dataUrl) {
-  const res = await fetch(dataUrl);
-  const blob = await res.blob();
-  const file = new File([blob], "signature.png", { type: "image/png" });
-
-  const ui = pdfViewer && pdfViewer.annotationEditorUIManager;
-  if (ui && typeof ui._addEditorFromClipboard === "function") {
-    await ui._addEditorFromClipboard({
-      items: [{ type: "image/png", getAsFile: () => file }],
-    });
-    return;
-  }
-
-  // Reliable fallback: put the drawn signature on the clipboard so the pdf.js
-  // stamp editor can paste it into the page.
-  const item = new ClipboardItem({ "image/png": blob });
-  await navigator.clipboard.write([item]);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1655,16 +1900,13 @@ async function startImageStamp() {
   }
   if (busy) hideBusy();
 
-  state.pendingStampBytes = entry.bytes;
-  state.pendingStampType = entry.mimeType;
-  if (el.viewerContainer) el.viewerContainer.classList.add("stamp-mode");
-  setStatus("Click on the page where the image should be placed (Esc to cancel).");
-  toast("Click a page to place the image");
+  beginImagePlacement(entry.bytes, entry.mimeType, "image");
 }
 
 function cancelImageStamp() {
   state.pendingStampBytes = null;
   state.pendingStampType = null;
+  state.pendingStampKind = "image";
   if (el.viewerContainer) el.viewerContainer.classList.remove("stamp-mode");
   setStatus("Image placement cancelled");
 }
@@ -1681,11 +1923,13 @@ async function handleStampPlacement(event) {
   const pageNumber = Number(pageElement.dataset.pageNumber) || 1;
   const bytes = state.pendingStampBytes;
   const mimeType = state.pendingStampType || "image/png";
+  const kind = state.pendingStampKind || "image";
 
   // Leave stamp mode so the editor takes over.
   if (el.viewerContainer) el.viewerContainer.classList.remove("stamp-mode");
   state.pendingStampBytes = null;
   state.pendingStampType = null;
+  state.pendingStampKind = "image";
 
   try {
     await beginStampEditor({
@@ -1694,6 +1938,7 @@ async function handleStampPlacement(event) {
       clientPoint: { x: event.clientX, y: event.clientY },
       imageBytes: bytes,
       mimeType,
+      kind,
     });
   } catch (err) {
     const message = err && err.message ? err.message : String(err);
@@ -1820,6 +2065,7 @@ async function beginStampEditor({
   clientPoint,
   imageBytes,
   mimeType,
+  kind = "image",
 }) {
   const info = await stampPageInfo(pageNumber);
   const root = el.stampEditor;
@@ -1866,6 +2112,7 @@ async function beginStampEditor({
       scale,
       imageBytes,
       mimeType,
+      kind,
       previewUrl,
       drag: null,
     });
@@ -1880,7 +2127,9 @@ async function beginStampEditor({
     }
     renderStampEditor();
     setStatus(
-      "Drag to move; corner handles resize; the top handle rotates. Enter places, Esc cancels."
+      kind === "signature"
+        ? "Drag to move the signature; corner handles resize; the top handle rotates. Enter places, Esc cancels."
+        : "Drag to move; corner handles resize; the top handle rotates. Enter places, Esc cancels."
     );
     return true;
   } catch (err) {
@@ -2041,13 +2290,15 @@ function disposeStampEditor() {
     drag: null,
     imageBytes: null,
     mimeType: "image/png",
+    kind: "image",
   });
 }
 
 function cancelStampEditor({ silent = false } = {}) {
   if (!stampEditorState.active) return;
+  const kind = stampEditorState.kind;
   disposeStampEditor();
-  if (!silent) setStatus("Image placement cancelled");
+  if (!silent) setStatus(kind === "signature" ? "Signature placement cancelled" : "Image placement cancelled");
 }
 
 async function confirmStampEditor() {
@@ -2058,10 +2309,11 @@ async function confirmStampEditor() {
   const pageNumber = editor.pageNumber;
   const imageBytes = editor.imageBytes;
   const mimeType = editor.mimeType;
+  const isSignature = editor.kind === "signature";
   disposeStampEditor();
 
   await applyStructuralOp(
-    "Placing image…",
+    isSignature ? "Placing signature…" : "Placing image…",
     (base) =>
       addImageStamp({
         baseBytes: base,
@@ -2074,7 +2326,12 @@ async function confirmStampEditor() {
         heightRatio: ratios.heightRatio,
         rotation: ratios.rotation,
       }),
-    { page: pageNumber, doneMessage: `Image added to page ${pageNumber}` }
+    {
+      page: pageNumber,
+      doneMessage: isSignature
+        ? `Signature added to page ${pageNumber} (visual stamp)`
+        : `Image added to page ${pageNumber}`,
+    }
   );
 }
 
@@ -2862,6 +3119,11 @@ function bindUi() {
   el.textZone = $("text-zone");
   el.textZoneBoxes = $("text-zone-boxes");
   el.textZoneToolbar = $("text-zone-toolbar");
+  el.formScan = $("form-scan");
+  el.formExport = $("form-export");
+  el.formFlatten = $("form-flatten");
+  el.formSummary = $("form-summary");
+  el.formFieldList = $("form-field-list");
   el.stampEditor = $("stamp-editor");
   el.stampEditorFrame = $("stamp-editor-frame");
   el.stampEditorImg = $("stamp-editor-img");
@@ -2968,6 +3230,10 @@ function bindUi() {
   on("text-size", "input", () => applyTextStyle(true));
   on("text-color", "input", () => applyTextStyle(true));
 
+  on("form-scan", "click", () => scanFormFields({ fresh: true }));
+  on("form-export", "click", () => exportFormJson());
+  on("form-flatten", "click", () => flattenFormDocument());
+
   el.searchInput.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -2997,6 +3263,13 @@ function bindUi() {
   initStampEditor();
 
   el.viewerContainer.addEventListener("click", handleStampPlacement);
+
+  // Editing a live form widget lives in pdf.js' annotationStorage, so flag the
+  // document dirty and let Save write the values back out. Capture phase is
+  // used because pdf.js' widget handlers may stop propagation in the bubble
+  // phase before the event reaches the viewer container.
+  el.viewerContainer.addEventListener("input", handleFormFieldEdit, true);
+  el.viewerContainer.addEventListener("change", handleFormFieldEdit, true);
 
   // Drag and drop
   el.viewerContainer.addEventListener("dragover", (event) => {

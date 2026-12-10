@@ -43,6 +43,16 @@ const api = {
     return ipcRenderer.invoke("puthiflow:save-pdf", { defaultPath, bytes });
   },
 
+  saveJson: async (defaultPath, text) => {
+    if (typeof defaultPath !== "string") {
+      throw new Error("Invalid default file name.");
+    }
+    if (typeof text !== "string" || text.length === 0) {
+      throw new Error("Invalid form data.");
+    }
+    return ipcRenderer.invoke("puthiflow:save-json", { defaultPath, text });
+  },
+
   getPendingFile: async () => {
     return ipcRenderer.invoke("puthiflow:get-pending-file");
   },

@@ -496,6 +496,98 @@
         font-size: 11px;
         color: #71859a;
       }
+
+      /* ---------- Forms panel ---------- */
+      .form-actions {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .form-actions .form-btn {
+        min-height: 36px;
+        padding: 8px 10px;
+        border-radius: 9px;
+        border: 1px solid #d7e4f1;
+        background: #ffffff;
+        color: #29445f;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .form-actions .form-btn:first-child {
+        grid-column: 1 / -1;
+      }
+      .form-actions .form-btn:hover:not(:disabled) {
+        background: #f0f7ff;
+        border-color: #bcd3e8;
+        color: #0a579f;
+      }
+      .form-actions .form-btn:disabled {
+        opacity: 0.52;
+        cursor: default;
+      }
+      .form-field-list {
+        list-style: none;
+        margin: 10px 0 0;
+        padding: 0;
+        max-height: 240px;
+        overflow: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .form-field-list[hidden] {
+        display: none;
+      }
+      .form-field-item {
+        width: 100%;
+        text-align: left;
+        padding: 8px 10px;
+        border-radius: 9px;
+        border: 1px solid #e0eaf4;
+        background: #fff;
+        cursor: pointer;
+      }
+      .form-field-item:hover {
+        border-color: #b9d3e9;
+        background: #f6fbff;
+      }
+      .form-field-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .form-field-type {
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: #eaf4ff;
+        color: #1a5b93;
+        font-size: 9.5px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      .form-field-page {
+        margin-left: auto;
+        font-size: 10px;
+        color: #7b8fa4;
+        white-space: nowrap;
+      }
+      .form-field-name {
+        display: block;
+        margin-top: 4px;
+        font-size: 11.5px;
+        font-weight: 600;
+        color: #23405c;
+        overflow-wrap: anywhere;
+      }
+      .form-field-value {
+        display: block;
+        margin-top: 2px;
+        font-size: 11px;
+        color: #6b8095;
+        overflow-wrap: anywhere;
+      }
       #viewer-wrap {
         position: relative;
         flex: 1 1 auto;
@@ -1893,6 +1985,26 @@
               <button class="tool-btn" id="tool-image" type="button" disabled title="Add image to page">
                 <span class="ico" aria-hidden="true">??</span><span class="label">Image</span>
               </button>
+            </div>
+          </div>
+
+          <div class="editor-sidebar-section" id="group-forms">
+            <div class="editor-sidebar-group">Forms</div>
+            <div class="form-actions">
+              <button class="form-btn" id="form-scan" type="button" disabled title="Detect fillable form fields">
+                Find fields
+              </button>
+              <button class="form-btn" id="form-export" type="button" disabled title="Export field values as JSON">
+                Export JSON
+              </button>
+              <button class="form-btn" id="form-flatten" type="button" disabled title="Bake filled values into the page">
+                Flatten
+              </button>
+            </div>
+            <div class="editor-sidebar-note" id="form-summary" hidden></div>
+            <ul class="form-field-list" id="form-field-list" aria-label="Form fields" hidden></ul>
+            <div class="editor-sidebar-note">
+              Fill fields directly on the page. Flattening makes them permanent; signatures are visual only.
             </div>
           </div>
 

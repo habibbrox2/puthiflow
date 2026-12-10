@@ -34,6 +34,8 @@ const mockPdfOps = {
   imagesToPdf: jest.fn(async (images) =>
     new Uint8Array([0x25, 0x50, 0x44, 0x46, images.length])
   ),
+  readFormFields: jest.fn(async () => ({ fields: [], json: {} })),
+  flattenForm: jest.fn(async () => new Uint8Array([0x25, 0x50, 0x44, 0x46, 7])),
 };
 
 jest.mock("../src/pdf-ops", () => mockPdfOps);
@@ -268,6 +270,7 @@ beforeAll(async () => {
       name: String(filePath).split(/[\\/]/).pop(),
     })),
     savePdf: jest.fn(async () => ({ canceled: false, filePath: "C:\\out.pdf" })),
+    saveJson: jest.fn(async (defaultPath) => ({ canceled: false, filePath: `C:\\${defaultPath}` })),
     saveImage: jest.fn(async () => ({ canceled: false, filePath: "C:\\page.png" })),
     saveImages: jest.fn(async (folder, images) => ({
       canceled: false,
@@ -1248,5 +1251,98 @@ describe("edit-text detection", () => {
 
     click("tool-select");
     await flush(2);
+  });
+});
+
+describe("forms panel", () => {
+  const SAMPLE_FIELDS = [
+    { name: "fullName", type: "text", label: "Text", page: 1, value: "Asha Rahman", options: null },
+    { name: "agree", type: "checkbox", label: "Checkbox", page: 1, value: true, options: null },
+    { name: "note", type: "text", label: "Text", page: 2, value: "", options: null },
+  ];
+
+  afterEach(() => {
+    mockPdfOps.readFormFields.mockResolvedValue({ fields: [], json: {} });
+    mockPdfOps.flattenForm.mockClear();
+    mockState.api.saveJson.mockClear();
+  });
+
+  test("detected fields are listed with type and page", async () => {
+    mockPdfOps.readFormFields.mockResolvedValue({
+      fields: SAMPLE_FIELDS,
+      json: { fullName: "Asha Rahman", agree: true, note: "" },
+    });
+    await openDoc("form.pdf", 2);
+    enterEditorMode();
+    click("form-scan");
+    await flush(6);
+
+    const list = $("form-field-list");
+    expect(list.hidden).toBe(false);
+    expect(list.querySelectorAll(".form-field-item")).toHaveLength(3);
+    expect(list.textContent).toContain("fullName");
+    expect(list.textContent).toContain("Page 2");
+    expect($("form-summary").textContent).toMatch(/3 fields found/i);
+    expect($("form-export").disabled).toBe(false);
+    expect($("form-flatten").disabled).toBe(false);
+  });
+
+  test("export writes the current field values as JSON", async () => {
+    mockPdfOps.readFormFields.mockResolvedValue({
+      fields: SAMPLE_FIELDS,
+      json: { fullName: "Asha Rahman", agree: true, note: "" },
+    });
+    await openDoc("form.pdf", 2);
+    enterEditorMode();
+    click("form-export");
+    await flush(6);
+
+    expect(mockState.api.saveJson).toHaveBeenCalledTimes(1);
+    const [defaultPath, text] = mockState.api.saveJson.mock.calls[0];
+    expect(defaultPath).toMatch(/-form-data\.json$/);
+    expect(JSON.parse(text)).toEqual({ fullName: "Asha Rahman", agree: true, note: "" });
+  });
+
+  test("a plain PDF reports no fields and disables export", async () => {
+    mockPdfOps.readFormFields.mockResolvedValue({ fields: [], json: {} });
+    await openDoc("plain.pdf", 1);
+    enterEditorMode();
+    click("form-scan");
+    await flush(6);
+
+    expect($("form-field-list").hidden).toBe(true);
+    expect($("form-summary").textContent).toMatch(/no fillable fields/i);
+    expect($("form-export").disabled).toBe(true);
+    expect($("form-flatten").disabled).toBe(true);
+  });
+
+  test("typing into a live widget marks the document dirty", async () => {
+    await openDoc("form.pdf", 2);
+    enterEditorMode();
+    const layer = document.createElement("div");
+    layer.className = "annotationLayer";
+    const input = document.createElement("input");
+    layer.appendChild(input);
+    $("viewerContainer").appendChild(layer);
+
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    expect($("status-text").textContent).toMatch(/form field updated/i);
+
+    layer.remove();
+  });
+
+  test("flatten confirms and runs the structural flatten", async () => {
+    mockPdfOps.readFormFields.mockResolvedValue({ fields: SAMPLE_FIELDS, json: {} });
+    await openDoc("form.pdf", 2);
+    enterEditorMode();
+    click("form-scan");
+    await flush(6);
+
+    click("form-flatten");
+    await flush(2);
+    click("choice-ok");
+    await flush(8);
+
+    expect(mockPdfOps.flattenForm).toHaveBeenCalledTimes(1);
   });
 });
