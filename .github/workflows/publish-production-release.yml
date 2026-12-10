@@ -175,6 +175,31 @@ jobs:
         working-directory: release-assets
         run: sha256sum * > SHA256SUMS.txt
 
+      - name: Verify existing release state (idempotent retry)
+        uses: actions/github-script@v7
+        env:
+          RELEASE_TAG: ${{ needs.tag.outputs.tag }}
+        with:
+          script: |
+            const tag = process.env.RELEASE_TAG;
+            try {
+              const response = await github.rest.repos.getReleaseByTag({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                tag
+              });
+              if (response.data.tag_name !== tag || response.data.draft) {
+                throw new Error(`Release ${tag} exists but is not a published release for the expected tag.`);
+              }
+              core.info(`Release ${tag} already exists. The following publish action will update that release rather than create a duplicate.`);
+            } catch (error) {
+              if (error.status === 404) {
+                core.info(`No release exists for ${tag}; a new release will be created.`);
+              } else {
+                throw error;
+              }
+            }
+
       - name: Publish GitHub Production Release
         uses: softprops/action-gh-release@v2
         with:
@@ -189,19 +214,37 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Delete version-specific release branch
+      - name: Delete and verify version-specific release branch
         uses: actions/github-script@v7
         with:
           script: |
             const branch = `release/v${{ needs.tag.outputs.version }}`;
             const ref = `heads/${branch}`;
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+
             try {
-              await github.rest.git.getRef({ owner: context.repo.owner, repo: context.repo.repo, ref });
-              await github.rest.git.deleteRef({ owner: context.repo.owner, repo: context.repo.repo, ref });
-              core.info(`Deleted temporary release branch ${branch} after successful publication.`);
+              await github.rest.git.getRef({ owner, repo, ref });
             } catch (error) {
               if (error.status === 404) {
-                core.info(`Temporary release branch ${branch} was already absent; nothing to delete.`);
+                core.info(`Temporary release branch ${branch} was already absent; cleanup is complete.`);
+                return;
+              }
+              throw error;
+            }
+
+            try {
+              await github.rest.git.deleteRef({ owner, repo, ref });
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+
+            try {
+              await github.rest.git.getRef({ owner, repo, ref });
+              throw new Error(`Cleanup verification failed: ${branch} still exists.`);
+            } catch (error) {
+              if (error.status === 404) {
+                core.info(`Verified that only temporary release branch ${branch} was deleted.`);
               } else {
                 throw error;
               }
