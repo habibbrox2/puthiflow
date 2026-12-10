@@ -226,6 +226,7 @@ describe("update lifecycle", () => {
 
     const first = updater.check();
     const second = updater.check();
+    await Promise.resolve();
     expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
     resolveCheck({ updateInfo: {} });
     await Promise.all([first, second]);
