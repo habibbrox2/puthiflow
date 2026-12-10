@@ -1,12 +1,10 @@
 // PuthiFlow in-app updater.
 //
-// The update state machine is deliberately separated from electron-updater so
-// it can be unit tested with a fake updater, and so the app still starts
-// normally when the updater is unavailable (development runs, unsupported
-// platforms, or a missing native dependency).
+// Keep the state machine independent from electron-updater so it can be
+// tested with a fake updater and the application can start without it.
 const UPDATE_EVENT_CHANNEL = "puthiflow:update-event";
 const UPDATE_DISABLED_FLAG = "--disable-updates";
-const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // re-check every 6 hours
+const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 const UPDATE_STATUS = Object.freeze({
   IDLE: "idle",
@@ -35,16 +33,6 @@ function errorMessage(err) {
   return raw.slice(0, 300);
 }
 
-/**
- * @param {object} options
- * @param {object} options.app                Electron app (only getVersion is used)
- * @param {object|null} options.autoUpdater   electron-updater instance, or null
- * @param {object} options.ipcMain            Electron ipcMain
- * @param {Function} options.getWindow        () => BrowserWindow | null
- * @param {boolean} options.isPackaged        true for installed builds
- * @param {object} [options.logger]           console-like logger
- * @param {boolean} [options.autoCheck]       check once shortly after startup
- */
 function createUpdater({
   app,
   autoUpdater = null,
@@ -57,7 +45,9 @@ function createUpdater({
   const currentVersion = normalizeVersion(
     app && typeof app.getVersion === "function" ? app.getVersion() : "0.0.0"
   );
-  const enabled = Boolean(isPackaged && autoUpdater && typeof autoUpdater.checkForUpdates === "function");
+  const enabled = Boolean(
+    isPackaged && autoUpdater && typeof autoUpdater.checkForUpdates === "function"
+  );
 
   let state = {
     status: enabled ? UPDATE_STATUS.IDLE : UPDATE_STATUS.DISABLED,
@@ -72,17 +62,24 @@ function createUpdater({
     error: "",
     checkedAt: null,
   };
-  let checkTimer = null;
+  let initialCheckTimer = null;
+  let checkInterval = null;
   let installTimer = null;
+  let checkInFlight = null;
+  let installing = false;
 
   function snapshot() {
-    return { ...state, canCheck: enabled, canDownload: state.status === UPDATE_STATUS.AVAILABLE, canInstall: state.status === UPDATE_STATUS.DOWNLOADED };
+    return {
+      ...state,
+      canCheck: enabled && !checkInFlight,
+      canDownload: enabled && state.status === UPDATE_STATUS.AVAILABLE,
+      canInstall: enabled && state.status === UPDATE_STATUS.DOWNLOADED && !installing,
+    };
   }
 
   function broadcast() {
     const win = typeof getWindow === "function" ? getWindow() : null;
-    if (!win) return;
-    if (typeof win.isDestroyed === "function" && win.isDestroyed()) return;
+    if (!win || (typeof win.isDestroyed === "function" && win.isDestroyed())) return;
     if (!win.webContents || typeof win.webContents.send !== "function") return;
     try {
       win.webContents.send(UPDATE_EVENT_CHANNEL, snapshot());
@@ -110,20 +107,24 @@ function createUpdater({
 
   function check() {
     if (!enabled) {
-      return Promise.resolve(
-        setState({
-          status: UPDATE_STATUS.DISABLED,
-          message: "Updates are available in installed builds only.",
-        })
-      );
+      return Promise.resolve(setState({
+        status: UPDATE_STATUS.DISABLED,
+        message: "Updates are available in installed builds only.",
+      }));
     }
+    if (checkInFlight) return checkInFlight;
+    if ([UPDATE_STATUS.DOWNLOADING, UPDATE_STATUS.DOWNLOADED].includes(state.status)) {
+      return Promise.resolve(snapshot());
+    }
+
     setState({
       status: UPDATE_STATUS.CHECKING,
       message: "Checking for updates…",
       error: "",
       percent: 0,
     });
-    return Promise.resolve()
+
+    checkInFlight = Promise.resolve()
       .then(() => autoUpdater.checkForUpdates())
       .then(() => snapshot())
       .catch((err) => {
@@ -134,20 +135,24 @@ function createUpdater({
           message: "Could not check for updates.",
           checkedAt: Date.now(),
         });
+      })
+      .finally(() => {
+        checkInFlight = null;
       });
+
+    return checkInFlight;
   }
 
   function download() {
-    if (!enabled) {
-      return Promise.resolve(snapshot());
-    }
-    if (state.status !== UPDATE_STATUS.AVAILABLE && state.status !== UPDATE_STATUS.ERROR) {
+    if (!enabled || state.status !== UPDATE_STATUS.AVAILABLE) {
       return Promise.resolve(snapshot());
     }
     setState({
       status: UPDATE_STATUS.DOWNLOADING,
       message: "Downloading update…",
       percent: 0,
+      transferred: 0,
+      total: 0,
       error: "",
     });
     return Promise.resolve()
@@ -158,29 +163,29 @@ function createUpdater({
         return setState({
           status: UPDATE_STATUS.ERROR,
           error: errorMessage(err),
-          message: "The update could not be downloaded.",
+          message: "The update could not be downloaded. Check your connection and retry.",
         });
       });
   }
 
   function install() {
-    if (!enabled || state.status !== UPDATE_STATUS.DOWNLOADED) {
+    if (!enabled || state.status !== UPDATE_STATUS.DOWNLOADED || installing) {
       return snapshot();
     }
-    setState({
-      status: UPDATE_STATUS.DOWNLOADED,
-      message: "Restarting to install the update…",
-    });
-    // Give the renderer one tick to paint the "restarting" state.
+    installing = true;
+    setState({ message: "Restarting to install the update…" });
+
+    // Allow the renderer to paint the restart state before quitting.
     installTimer = setTimeout(() => {
       try {
         autoUpdater.quitAndInstall(false, true);
       } catch (err) {
+        installing = false;
         logger.warn?.("Update install failed:", err);
         setState({
           status: UPDATE_STATUS.ERROR,
           error: errorMessage(err),
-          message: "The update could not be installed.",
+          message: "The update could not be installed. Please retry.",
         });
       }
     }, 250);
@@ -192,14 +197,19 @@ function createUpdater({
     if (!enabled || typeof autoUpdater.on !== "function") return;
 
     autoUpdater.on("checking-for-update", () => {
-      setState({ status: UPDATE_STATUS.CHECKING, message: "Checking for updates…", error: "" });
+      setState({
+        status: UPDATE_STATUS.CHECKING,
+        message: "Checking for updates…",
+        error: "",
+      });
     });
 
     autoUpdater.on("update-available", (info) => {
+      const version = normalizeVersion(info && info.version);
       setState({
         status: UPDATE_STATUS.AVAILABLE,
-        version: normalizeVersion(info && info.version),
-        message: `Version ${normalizeVersion(info && info.version)} is available.`,
+        version,
+        message: version ? `Version ${version} is available.` : "An update is available.",
         error: "",
         checkedAt: Date.now(),
       });
@@ -240,10 +250,11 @@ function createUpdater({
 
     autoUpdater.on("error", (err) => {
       logger.warn?.("Updater error:", err);
+      installing = false;
       setState({
         status: UPDATE_STATUS.ERROR,
         error: errorMessage(err),
-        message: "An update error occurred.",
+        message: "An update error occurred. You can check again.",
         checkedAt: Date.now(),
       });
     });
@@ -258,11 +269,23 @@ function createUpdater({
   }
 
   function scheduleAutoCheck() {
-    if (!enabled || !autoCheck) return;
-    checkTimer = setTimeout(() => {
+    if (!enabled || !autoCheck || initialCheckTimer || checkInterval) return;
+
+    initialCheckTimer = setTimeout(() => {
+      initialCheckTimer = null;
       check();
     }, 4000);
-    if (checkTimer && typeof checkTimer.unref === "function") checkTimer.unref();
+    if (initialCheckTimer && typeof initialCheckTimer.unref === "function") {
+      initialCheckTimer.unref();
+    }
+
+    checkInterval = setInterval(() => {
+      // Never interrupt a user-initiated download or a pending installation.
+      if ([UPDATE_STATUS.CHECKING, UPDATE_STATUS.AVAILABLE,
+        UPDATE_STATUS.DOWNLOADING, UPDATE_STATUS.DOWNLOADED].includes(state.status)) return;
+      check();
+    }, CHECK_INTERVAL_MS);
+    if (checkInterval && typeof checkInterval.unref === "function") checkInterval.unref();
   }
 
   configure();
@@ -276,8 +299,12 @@ function createUpdater({
     install,
     scheduleAutoCheck,
     dispose() {
-      if (checkTimer) clearTimeout(checkTimer);
+      if (initialCheckTimer) clearTimeout(initialCheckTimer);
+      if (checkInterval) clearInterval(checkInterval);
       if (installTimer) clearTimeout(installTimer);
+      initialCheckTimer = null;
+      checkInterval = null;
+      installTimer = null;
     },
   };
 }
