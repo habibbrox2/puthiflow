@@ -1,184 +1,85 @@
-name: CI/CD Pipeline
+name: CI Test
 
 on:
   push:
-    branches: [ main, clean-main ]
+    branches: [main, clean-main]
   pull_request:
-    branches: [ main, clean-main ]
-  release:
-    types: [ published ]
+    branches: [main, clean-main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   NODE_VERSION: '24.x'
 
 jobs:
-  # -------------------------------------------------
-  # Preflight: required source files must be tracked
-  # -------------------------------------------------
   preflight:
-    name: Preflight (lockfile + installer script)
+    name: Preflight
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Verify required files are tracked
+      - name: Verify required tracked files
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
           for file in package-lock.json build/installer.nsh; do
-            if ! git ls-files --error-unmatch "$file" > /dev/null 2>&1; then
-              echo "::error::$file is not tracked by git but is required for a reproducible build"
+            git ls-files --error-unmatch "$file" >/dev/null || {
+              echo "::error::$file must be tracked for reproducible CI"
               exit 1
-            fi
+            }
           done
-          echo "package-lock.json and build/installer.nsh are tracked"
 
-  # -------------------------------------------------
-  # Lint
-  # -------------------------------------------------
   lint:
-    name: Lint (ESLint)
-    needs: [preflight]
+    name: ESLint
+    needs: preflight
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
+          cache: npm
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Run ESLint
+      - name: Run lint
         run: npm run lint
 
-  # -------------------------------------------------
-  # Test
-  # -------------------------------------------------
   test:
-    name: Test (Jest)
-    needs: [preflight]
+    name: Jest Tests
+    needs: preflight
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
+          cache: npm
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Run Jest tests
-        run: npm test
+      - name: Run Jest
+        run: npm test -- --runInBand
 
-  # -------------------------------------------------
-  # Build (Windows Portable)
-  # -------------------------------------------------
-  build-portable:
-    name: Build (Portable Windows)
-    needs: [lint, test]
-    runs-on: windows-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build portable app
-        run: npm run make
-
-      - name: Upload portable build
-        uses: actions/upload-artifact@v4
-        with:
-          name: puthiflow-portable
-          path: dist/PuthiFlow-win32-x64/
-          retention-days: 7
-
-  # -------------------------------------------------
-  # Build Installer (NSIS)
-  # -------------------------------------------------
-  build-installer:
-    name: Build (NSIS Installer)
-    needs: [lint, test]
-    runs-on: windows-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build NSIS installer
-        run: npm run dist
-
-      - name: Upload installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: puthiflow-installer
-          path: installer/
-          retention-days: 7
-
-  # -------------------------------------------------
-  # Release & Auto-Publish
-  # -------------------------------------------------
-  release:
-    name: Release & Auto-Publish
-    needs: [build-portable, build-installer]
-    runs-on: windows-latest
-    if: github.event_name == 'release' && github.event.action == 'published'
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download portable build
-        uses: actions/download-artifact@v4
-        with:
-          name: puthiflow-portable
-          path: dist/
-
-      - name: Download installer
-        uses: actions/download-artifact@v4
-        with:
-          name: puthiflow-installer
-          path: installer/
-
-      - name: Release assets info
+      - name: Verify PDF engines
         run: |
-          echo "=== Portable Build ==="
-          dir dist/PuthiFlow-win32-x64/PuthiFlow.exe
-          echo ""
-          echo "=== Installer ==="
-          dir installer/PuthiFlow-Setup-*.exe
+          node scripts/pdf-verify.mjs
+          node scripts/pdf-ops-verify.mjs
 
-      - name: Create GitHub Release (if not exists)
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/PuthiFlow-win32-x64/PuthiFlow.exe
-            installer/PuthiFlow-Setup-*.exe
-          generate_release_notes: true
-          draft: false
-          prerelease: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
