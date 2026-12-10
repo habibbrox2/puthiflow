@@ -224,11 +224,27 @@ jobs:
           if (-not $installer) { throw 'NSIS installer was not produced.' }
           Get-FileHash $installer.FullName -Algorithm SHA256
 
-      - name: Upload installer release artifact
+          # electron-updater's Windows provider requires latest.yml. NSIS
+          # blockmaps enable differential updates; fail closed if metadata
+          # generation regresses so we never publish a broken update channel.
+          if (-not (Test-Path 'installer/latest.yml')) {
+            throw 'electron-builder did not produce installer/latest.yml.'
+          }
+          $blockmaps = @(Get-ChildItem 'installer/*.blockmap' -File)
+          if ($blockmaps.Count -eq 0) {
+            throw 'electron-builder did not produce an NSIS .blockmap file.'
+          }
+          Get-Content 'installer/latest.yml' | Write-Output
+          Get-ChildItem 'installer/*.blockmap' -File | Select-Object Name, Length
+
+      - name: Upload installer and auto-update metadata
         uses: actions/upload-artifact@v4
         with:
           name: puthiflow-installer
-          path: installer/PuthiFlow-Setup-*.exe
+          path: |
+            installer/PuthiFlow-Setup-*.exe
+            installer/latest.yml
+            installer/*.blockmap
           if-no-files-found: error
           retention-days: 7
 
@@ -250,6 +266,15 @@ jobs:
         with:
           name: puthiflow-installer
           path: release-assets
+
+      - name: Verify auto-update release metadata
+        working-directory: release-assets
+        run: |
+          set -euo pipefail
+          test -s latest.yml || { echo "::error::latest.yml is required for Windows auto-updates."; exit 1; }
+          compgen -G '*.blockmap' >/dev/null || { echo "::error::At least one NSIS .blockmap is required."; exit 1; }
+          grep -Eq '^version: ' latest.yml || { echo "::error::latest.yml has no version field."; exit 1; }
+          grep -Eq '^path: ' latest.yml || { echo "::error::latest.yml has no installer path."; exit 1; }
 
       - name: Generate SHA-256 checksums
         working-directory: release-assets
