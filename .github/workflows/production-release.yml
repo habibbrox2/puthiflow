@@ -213,8 +213,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build NSIS installer (unsigned)
-        run: npx electron-builder --win --x64 --publish never --config.win.signAndEditExecutable=false
+      - name: Build and publish draft NSIS update artifacts
+        run: npx electron-builder --win --x64 --publish always --config.win.signAndEditExecutable=false
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Verify installer output
         shell: pwsh
@@ -293,10 +295,10 @@ jobs:
                 repo: context.repo.repo,
                 tag
               });
-              if (response.data.tag_name !== tag || response.data.draft) {
-                throw new Error(`Release ${tag} exists but is not a published release for the expected tag.`);
+              if (response.data.tag_name !== tag) {
+                throw new Error(`Release lookup returned an unexpected tag for ${tag}.`);
               }
-              core.info(`Release ${tag} already exists. The following publish action will update it rather than create a duplicate.`);
+              core.info(`Release ${tag} already exists (draft=${response.data.draft}). The final publish action will promote/update it rather than create a duplicate.`);
             } catch (error) {
               if (error.status === 404) {
                 core.info(`No release exists for ${tag}; a new release will be created.`);
@@ -310,7 +312,11 @@ jobs:
         with:
           tag_name: ${{ needs.tag.outputs.tag }}
           name: PuthiFlow ${{ needs.tag.outputs.tag }}
-          files: release-assets/*
+          # electron-builder has already uploaded the installer, latest.yml and
+          # blockmaps to the draft release. Upload only the remaining assets.
+          files: |
+            release-assets/PuthiFlow-Portable-Windows-x64.zip
+            release-assets/SHA256SUMS.txt
           generate_release_notes: true
           draft: false
           prerelease: ${{ needs.tag.outputs.prerelease }}
@@ -318,6 +324,36 @@ jobs:
           make_latest: ${{ needs.tag.outputs.prerelease == 'true' && 'false' || 'true' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify published release assets
+        uses: actions/github-script@v7
+        env:
+          RELEASE_TAG: ${{ needs.tag.outputs.tag }}
+        with:
+          script: |
+            const tag = process.env.RELEASE_TAG;
+            const { data: release } = await github.rest.repos.getReleaseByTag({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag
+            });
+            if (release.draft) throw new Error(`Release ${tag} is still a draft.`);
+            const names = new Set(release.assets.map((asset) => asset.name));
+            const required = [
+              "latest.yml",
+              "PuthiFlow-Portable-Windows-x64.zip",
+              "SHA256SUMS.txt"
+            ];
+            for (const name of required) {
+              if (!names.has(name)) throw new Error(`Published release is missing required asset: ${name}`);
+            }
+            if (![...names].some((name) => name.endsWith(".exe"))) {
+              throw new Error("Published release is missing the NSIS installer.");
+            }
+            if (![...names].some((name) => name.endsWith(".blockmap"))) {
+              throw new Error("Published release is missing the NSIS blockmap.");
+            }
+            core.info(`Verified all required update and download assets for ${tag}.`);
 
       - name: Delete and verify version-specific release branch
         uses: actions/github-script@v7
