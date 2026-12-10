@@ -34,7 +34,7 @@ function makeAutoUpdater() {
   };
 }
 
-function makeHarness({ isPackaged = true, autoUpdater = makeAutoUpdater(), version = "1.0.0" } = {}) {
+function makeHarness({ isPackaged = true, autoUpdater = makeAutoUpdater(), version = "1.0.0", autoCheck = false } = {}) {
   const channels = new Map();
   const sent = [];
   const ipcMain = { handle: jest.fn((channel, handler) => channels.set(channel, handler)) };
@@ -51,6 +51,7 @@ function makeHarness({ isPackaged = true, autoUpdater = makeAutoUpdater(), versi
     getWindow: () => window,
     isPackaged,
     logger: { warn: () => {} },
+    autoCheck,
   });
 
   return { updater, channels, sent, window, autoUpdater };
@@ -239,35 +240,35 @@ describe("update lifecycle", () => {
     expect(updater.snapshot().status).toBe(UPDATE_STATUS.ERROR);
   });
 
-  test("schedules one startup check and a six-hour interval, then disposes both", () => {
+  test("schedules one startup check and a six-hour interval, then disposes both", async () => {
     jest.useFakeTimers();
     try {
-      const { updater, autoUpdater } = makeHarness();
+      const { updater, autoUpdater } = makeHarness({ autoCheck: true });
       updater.scheduleAutoCheck();
       updater.scheduleAutoCheck();
 
-      jest.advanceTimersByTime(4000);
+      await jest.advanceTimersByTimeAsync(4000);
       expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
 
       autoUpdater.emit("update-not-available", { version: "1.0.0" });
-      jest.advanceTimersByTime(CHECK_INTERVAL_MS);
+      await jest.advanceTimersByTimeAsync(CHECK_INTERVAL_MS);
       expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(2);
 
       updater.dispose();
-      jest.advanceTimersByTime(CHECK_INTERVAL_MS * 2);
+      await jest.advanceTimersByTimeAsync(CHECK_INTERVAL_MS * 2);
       expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(2);
     } finally {
       jest.useRealTimers();
     }
   });
 
-  test("does not run a periodic check while an update is available or downloading", () => {
+  test("does not run a periodic check while an update is available or downloading", async () => {
     jest.useFakeTimers();
     try {
-      const { updater, autoUpdater } = makeHarness();
+      const { updater, autoUpdater } = makeHarness({ autoCheck: true });
       updater.scheduleAutoCheck();
       autoUpdater.emit("update-available", { version: "1.1.0" });
-      jest.advanceTimersByTime(CHECK_INTERVAL_MS + 4000);
+      await jest.advanceTimersByTimeAsync(CHECK_INTERVAL_MS + 4000);
       expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
     } finally {
       updater.dispose();
