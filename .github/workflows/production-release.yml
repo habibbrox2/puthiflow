@@ -107,7 +107,7 @@ jobs:
           fi
 
           calculate_next_version() {
-            npm version "$BASE_VERSION" --no-git-tag-version >/dev/null
+            npm version "$BASE_VERSION" --no-git-tag-version --allow-same-version >/dev/null
             npm version "$BUMP_TYPE" --no-git-tag-version >/dev/null
             local next_version
             next_version="$(node -p "require('./package.json').version")"
@@ -176,7 +176,7 @@ jobs:
                 echo "Refreshing stale, untagged release branch from current main."
                 git push origin --delete "$RELEASE_BRANCH"
                 git checkout -b "$RELEASE_BRANCH" "$MAIN_SHA"
-                npm version "$BASE_VERSION" --no-git-tag-version >/dev/null
+                npm version "$BASE_VERSION" --no-git-tag-version --allow-same-version >/dev/null
                 npm version "$BUMP_TYPE" --no-git-tag-version >/dev/null
                 git config user.name "github-actions[bot]"
                 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -197,7 +197,7 @@ jobs:
               exit 1
             fi
             git checkout -b "$RELEASE_BRANCH" "$MAIN_SHA"
-            npm version "$BASE_VERSION" --no-git-tag-version >/dev/null
+            npm version "$BASE_VERSION" --no-git-tag-version --allow-same-version >/dev/null
             npm version "$BUMP_TYPE" --no-git-tag-version >/dev/null
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
