@@ -71,7 +71,7 @@ function createUpdater({
   function snapshot() {
     return {
       ...state,
-      canCheck: enabled && !checkInFlight,
+      canCheck: enabled && state.status !== UPDATE_STATUS.CHECKING && !checkInFlight,
       canDownload: enabled && state.status === UPDATE_STATUS.AVAILABLE,
       canInstall: enabled && state.status === UPDATE_STATUS.DOWNLOADED && !installing,
     };
@@ -273,7 +273,9 @@ function createUpdater({
 
     initialCheckTimer = setTimeout(() => {
       initialCheckTimer = null;
-      check();
+      if ([UPDATE_STATUS.IDLE, UPDATE_STATUS.UP_TO_DATE, UPDATE_STATUS.ERROR].includes(state.status)) {
+        check();
+      }
     }, 4000);
     if (initialCheckTimer && typeof initialCheckTimer.unref === "function") {
       initialCheckTimer.unref();
