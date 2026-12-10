@@ -265,8 +265,11 @@ describe("update lifecycle", () => {
 
   test("does not run a periodic check while an update is available or downloading", async () => {
     jest.useFakeTimers();
+    let updater;
     try {
-      const { updater, autoUpdater } = makeHarness({ autoCheck: true });
+      const harness = makeHarness({ autoCheck: true });
+      updater = harness.updater;
+      const { autoUpdater } = harness;
       updater.scheduleAutoCheck();
       autoUpdater.emit("update-available", { version: "1.1.0" });
       await jest.advanceTimersByTimeAsync(CHECK_INTERVAL_MS + 4000);
