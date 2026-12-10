@@ -77,7 +77,8 @@
           "description": "Open PDF with PuthiFlow",
           "role": "Viewer"
         }
-      ]
+      ],
+      "verifyUpdateCodeSignature": false
     },
     "fileAssociations": [
       {
@@ -108,7 +109,7 @@
         "provider": "github",
         "owner": "habibbrox2",
         "repo": "puthiflow",
-        "releaseType": "release"
+        "releaseType": "draft"
       }
     ]
   }
