@@ -23,7 +23,7 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: prepare-production-release
+  group: production-release
   cancel-in-progress: false
 
 jobs:
