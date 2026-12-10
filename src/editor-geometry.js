@@ -217,3 +217,33 @@ export function rotatePointAroundCenter(point, center, degrees) {
 export function rectCenter(rect) {
   return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
 }
+
+/**
+ * Keeps the centre of a rotated width x height box inside `page`.
+ *
+ * A stamp rotated by `rotation` degrees sweeps an axis-aligned box of
+ * half-extents (|w/2·cos| + |h/2·sin|, |w/2·sin| + |h/2·cos|). When that box
+ * fits, the centre is clamped so the whole stamp stays on the page; when it
+ * cannot fit (a wide stamp turned 90° on a narrow page) the centre is pinned
+ * to the middle of the available axis instead of producing a nonsense value.
+ *
+ * `center` is in page points with the y-up origin, `size` is the unrotated
+ * stamp size, `rotation` is degrees counter-clockwise (pdf-lib convention).
+ */
+export function clampCenterForRotation(center, size, rotation, page) {
+  const radians = ((Number(rotation) || 0) * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(radians));
+  const sin = Math.abs(Math.sin(radians));
+  const halfWidth = (size.width * cos + size.height * sin) / 2;
+  const halfHeight = (size.width * sin + size.height * cos) / 2;
+
+  const clampAxis = (value, half, limit) =>
+    half * 2 <= limit
+      ? Math.min(Math.max(value, half), limit - half)
+      : limit / 2;
+
+  return {
+    x: clampAxis(center.x, halfWidth, page.width),
+    y: clampAxis(center.y, halfHeight, page.height),
+  };
+}
