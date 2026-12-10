@@ -325,6 +325,35 @@ describe("startup", () => {
   });
 });
 
+describe("workspace mode", () => {
+  test("starts in view mode and toggles to editor mode", async () => {
+    await openDoc("mode.pdf", 1);
+    expect($("mode-indicator").textContent).toMatch(/View mode/i);
+    expect($("group-editor-tools").hidden).toBe(true);
+    expect($("btn-mode-toggle").getAttribute("aria-pressed")).toBe("false");
+
+    click("btn-mode-toggle");
+    await flush();
+
+    expect($("mode-indicator").textContent).toMatch(/Editor mode/i);
+    expect($("group-editor-tools").hidden).toBe(false);
+    expect($("btn-mode-toggle").getAttribute("aria-pressed")).toBe("true");
+
+    click("btn-mode-toggle");
+    await flush();
+    expect($("mode-indicator").textContent).toMatch(/View mode/i);
+  });
+
+  test("editor tool click auto-enters editor mode", async () => {
+    await openDoc("auto-mode.pdf", 1);
+    expect($("group-editor-tools").hidden).toBe(true);
+    click("tool-text");
+    await flush();
+    expect($("mode-indicator").textContent).toMatch(/Editor mode/i);
+    expect(mockState.viewer.editorMode).toBe(3);
+  });
+});
+
 describe("document lifecycle", () => {
   test("opening a PDF through the OS path renders and enables controls", async () => {
     mockState.nextDoc = makeDoc(2);
@@ -386,6 +415,7 @@ describe("document lifecycle", () => {
   });
 
   test("editor tools switch pdf.js annotation editor modes", () => {
+    enterEditorMode();
     click("tool-text");
     expect(mockState.viewer.editorMode).toBe(3);
     expect($("status-text").textContent).toMatch(/Text mode/i);
@@ -502,9 +532,15 @@ async function openDoc(name, pages) {
   await flush(6);
 }
 
+function enterEditorMode() {
+  const btn = document.getElementById("btn-mode-toggle");
+  if (btn && btn.getAttribute("aria-pressed") !== "true") btn.click();
+}
+
 describe("page operations", () => {
   test("combine PDFs merges every selected file and reloads the viewer", async () => {
     await openDoc("combine.pdf", 1);
+    enterEditorMode();
     mockPdfOps.mergePdfs.mockClear();
     mockState.api.readFileBuffer.mockClear();
     mockState.api.openFileDialog.mockResolvedValueOnce({
@@ -529,6 +565,7 @@ describe("page operations", () => {
 
   test("insert pages asks for a position and inserts after the current page", async () => {
     await openDoc("insert.pdf", 2);
+    enterEditorMode();
     mockPdfOps.insertPdfPages.mockClear();
     mockState.api.openFileDialog.mockResolvedValueOnce({
       canceled: false,
@@ -572,6 +609,7 @@ describe("page operations", () => {
 
   test("replace page swaps in the first page of another PDF", async () => {
     await openDoc("replace.pdf", 2);
+    enterEditorMode();
     mockPdfOps.replacePage.mockClear();
     mockState.api.openFileDialog.mockResolvedValueOnce({
       canceled: false,
@@ -591,6 +629,7 @@ describe("page operations", () => {
 
   test("delete page confirms first, then removes the current page", async () => {
     await openDoc("delete.pdf", 3);
+    enterEditorMode();
     mockPdfOps.deletePage.mockClear();
     mockState.nextDoc = makeDoc(2);
 
@@ -622,6 +661,7 @@ describe("page operations", () => {
 
   test("rotate page rotates the current page by 90 degrees", async () => {
     await openDoc("rotate.pdf", 2);
+    enterEditorMode();
     mockPdfOps.rotatePage.mockClear();
     mockState.nextDoc = makeDoc(2);
 

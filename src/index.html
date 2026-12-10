@@ -411,6 +411,60 @@
         outline: 2px solid var(--river);
         outline-offset: 2px;
       }
+      /* ---------- View/Editor mode ---------- */
+      .mode-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        border: 1px solid rgba(255,255,255,0.25);
+        background: rgba(255,255,255,0.08);
+        color: #fff;
+        border-radius: 999px;
+        padding: 6px 12px;
+        font: inherit;
+        font-size: 12.5px;
+        font-weight: 700;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 0.16s ease, box-shadow 0.16s ease;
+      }
+      .mode-toggle:hover { background: rgba(255,255,255,0.18); }
+      .mode-toggle:disabled { opacity: 0.45; cursor: default; }
+      .mode-toggle .mode-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #7dd3fc;
+        box-shadow: 0 0 0 3px rgba(125,211,252,0.18);
+        flex: 0 0 auto;
+      }
+      .mode-toggle.editor-on {
+        background: rgba(255,154,50,0.18);
+        border-color: rgba(255,154,50,0.5);
+        color: #fff2dd;
+      }
+      .mode-toggle.editor-on .mode-dot {
+        background: var(--orange);
+        box-shadow: 0 0 0 3px rgba(255,154,50,0.22);
+      }
+      .editor-only[hidden] { display: none !important; }
+      #mode-indicator {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+        color: #5d6f84;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #f1f6fb;
+        border: 1px solid #e4ebf3;
+        white-space: nowrap;
+      }
+      #mode-indicator.editor-on {
+        color: #8a4b00;
+        background: #fff6e8;
+        border-color: #f2d7a6;
+      }
       .tool-btn .ico {
         font-size: 13px;
         line-height: 1;
@@ -1136,6 +1190,17 @@
         </div>
         <div class="topbar-actions">
           <button
+            class="mode-toggle"
+            id="btn-mode-toggle"
+            type="button"
+            aria-pressed="false"
+            aria-label="Switch to Editor mode"
+            title="Switch between View and Editor mode (Ctrl+E)"
+          >
+            <span class="mode-dot" aria-hidden="true"></span>
+            <span id="btn-mode-toggle-label">Edit PDF</span>
+          </button>
+          <button
             class="btn-ghost"
             id="btn-update"
             type="button"
@@ -1293,7 +1358,7 @@
               </button>
             </div>
 
-            <div class="tool-group" role="group" aria-label="Editing tools">
+            <div class="tool-group editor-only" id="group-editor-tools" role="group" aria-label="Editing tools" hidden>
               <button class="tool-btn active" id="tool-select" type="button" disabled title="Select and move">
                 <span class="ico" aria-hidden="true">✥</span><span class="label">Select</span>
               </button>
@@ -1306,12 +1371,24 @@
               <button class="tool-btn" id="tool-highlight" type="button" disabled title="Highlight text">
                 <span class="ico" aria-hidden="true">▨</span><span class="label">Highlight</span>
               </button>
+              <button class="tool-btn" id="tool-underline" type="button" disabled title="Underline text">
+                <span class="ico" aria-hidden="true">U̲</span><span class="label">Underline</span>
+              </button>
+              <button class="tool-btn" id="tool-strikeout" type="button" disabled title="Strike out text">
+                <span class="ico" aria-hidden="true">✖</span><span class="label">Strike out</span>
+              </button>
               <button class="tool-btn" id="tool-sign" type="button" disabled title="Draw a signature">
                 <span class="ico" aria-hidden="true">✍</span><span class="label">Sign</span>
               </button>
+              <button class="tool-btn" id="tool-freetext" type="button" disabled title="Add sticky note">
+                <span class="ico" aria-hidden="true">📝</span><span class="label">Note</span>
+              </button>
+              <button class="tool-btn" id="tool-image" type="button" disabled title="Add image to page">
+                <span class="ico" aria-hidden="true">🖼</span><span class="label">Image</span>
+              </button>
             </div>
 
-            <div class="tool-group" role="group" aria-label="Text font">
+            <div class="tool-group editor-only" id="group-font" role="group" aria-label="Text font" hidden>
               <select class="font-select" id="font-select" title="Text font (Unicode/Bangla supported)" aria-label="Text font" disabled>
                 <optgroup label="Bangla Unicode">
                   <option value="Nirmala UI">Nirmala UI (Unicode)</option>
@@ -1390,7 +1467,8 @@
 
           <footer id="statusbar">
             <div>Page <strong id="page-current">0</strong> of <strong id="page-total">0</strong></div>
-            <div id="status-hint">Ctrl+O open · Ctrl+S save · Ctrl+F search</div>
+            <div id="mode-indicator" aria-live="polite">View mode</div>
+            <div id="status-hint">Ctrl+O open · Ctrl+S save · Ctrl+F search · Ctrl+E editor</div>
             <div id="status-text">Ready</div>
           </footer>
         </section>

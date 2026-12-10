@@ -19,6 +19,7 @@ import {
   replacePage,
   rotatePage,
 } from "./pdf-ops.js";
+import { createModeController, MODE_EDITOR, MODE_VIEW } from "./mode-controller.js";
 
 const AnnotationEditorType = pdfjsLib.AnnotationEditorType;
 
@@ -53,6 +54,7 @@ const state = {
   pendingStampBytes: null,
   pendingStampType: null,
   editorMode: "select",
+  workspaceMode: "view",
   dirty: false,
   shellEnabled: false,
 };
@@ -67,6 +69,7 @@ let findController;
 let toastTimer = null;
 let busyDepth = 0;
 let choiceResolve = null;
+let modeController = null;
 
 const updatePanelState = {
   status: "idle",
@@ -133,6 +136,65 @@ function bytesFromIpc(data) {
 function markDirty(dirty = true) {
   state.dirty = dirty;
   if (el.fileName) el.fileName.classList.toggle("dirty", Boolean(dirty));
+}
+
+function isEditorMode() {
+  return state.workspaceMode === MODE_EDITOR;
+}
+
+function setWorkspaceMode(mode) {
+  const next = mode === MODE_EDITOR ? MODE_EDITOR : MODE_VIEW;
+  state.workspaceMode = next;
+  const editing = next === MODE_EDITOR;
+
+  // Leaving editor mode: drop transient edit state to avoid confusing the user.
+  if (!editing) {
+    cancelImageStamp();
+    closeAllMenus();
+    setActiveTool("select");
+    if (pdfViewer) {
+      try {
+        pdfViewer.annotationEditorMode = { mode: AnnotationEditorType.NONE };
+      } catch (_) {
+        /* ignore */
+      }
+    }
+  }
+
+  // Toggle editor-only groups.
+  const editorGroups = [el.groupEditorTools, el.groupFont];
+  for (const node of editorGroups) {
+    if (node) node.hidden = !editing;
+  }
+
+  if (el.btnModeToggle) {
+    el.btnModeToggle.classList.toggle("editor-on", editing);
+    el.btnModeToggle.setAttribute("aria-pressed", String(editing));
+    el.btnModeToggle.setAttribute(
+      "aria-label",
+      editing ? "Switch to View mode" : "Switch to Editor mode"
+    );
+  }
+  if (el.btnModeToggleLabel) {
+    el.btnModeToggleLabel.textContent = editing ? "View PDF" : "Edit PDF";
+  }
+  if (el.modeIndicator) {
+    el.modeIndicator.textContent = editing ? "Editor mode" : "View mode";
+    el.modeIndicator.classList.toggle("editor-on", editing);
+  }
+
+  // In View mode keep toolbar affordances safe but reachable.
+  if (!editing) {
+    setStatus("View mode — editing tools hidden. Use ‘Edit PDF’ to modify.");
+  } else {
+    setStatus("Editor mode — select a tool to edit.");
+  }
+  updateUi();
+}
+
+function toggleWorkspaceMode() {
+  if (!modeController) return;
+  modeController.toggleMode();
 }
 
 /* ------------------------------------------------------------------ */
@@ -216,6 +278,7 @@ function selectedChoice() {
 
 function updateUi() {
   const hasDoc = Boolean(state.pdfDoc);
+  const editing = isEditorMode();
   const pageNum = pdfViewer && hasDoc ? pdfViewer.currentPageNumber : 0;
   const pageCount = pdfViewer ? pdfViewer.pagesCount : 0;
 
@@ -241,34 +304,49 @@ function updateUi() {
     }
   }
 
-  const controls = [
+  // View-mode controls (always available when a doc is open).
+  const viewControls = [
     el.btnPrev,
     el.btnNext,
     el.btnZoomIn,
     el.btnZoomOut,
     el.btnFit,
     el.btnPrint,
-    el.btnSave,
     el.btnCloseDoc,
-    el.toolSelect,
-    el.toolText,
-    el.toolDraw,
-    el.toolHighlight,
-    el.toolSign,
-    el.fontSelect,
     el.btnSearchPrev,
     el.btnSearchNext,
     el.searchInput,
   ];
-  for (const node of controls) {
+  for (const node of viewControls) {
     if (node) node.disabled = !hasDoc;
   }
+
+  // Editor-only tools (only in Editor mode).
+  const editorTools = [
+    el.toolSelect,
+    el.toolText,
+    el.toolDraw,
+    el.toolHighlight,
+    el.toolUnderline,
+    el.toolStrikeout,
+    el.toolFreetext,
+    el.toolSign,
+    el.toolImage,
+    el.fontSelect,
+  ];
+  for (const node of editorTools) {
+    if (node) node.disabled = !hasDoc || !editing;
+  }
+
+  // Save is allowed in either mode when a doc is open (so edits can be persisted).
+  if (el.btnSave) el.btnSave.disabled = !hasDoc;
 
   if (hasDoc) {
     if (el.btnPrev) el.btnPrev.disabled = pageNum <= 1;
     if (el.btnNext) el.btnNext.disabled = pageNum >= pageCount;
   }
 
+  // Structural page operations are editor-mode actions.
   const structural = [
     el.menuMerge,
     el.menuInsert,
@@ -286,16 +364,28 @@ function updateUi() {
     el.sideImage,
   ];
   for (const node of structural) {
-    if (node) node.disabled = !hasDoc;
+    if (node) node.disabled = !hasDoc || !editing;
   }
-  if (el.menuDelete) el.menuDelete.disabled = !hasDoc || pageCount <= 1;
-  if (el.sideDelete) el.sideDelete.disabled = !hasDoc || pageCount <= 1;
+  if (el.menuDelete) el.menuDelete.disabled = !hasDoc || !editing || pageCount <= 1;
+  if (el.sideDelete) el.sideDelete.disabled = !hasDoc || !editing || pageCount <= 1;
 
   if (el.btnPages) {
-    el.btnPages.disabled = !hasDoc;
-    // The menu button must stay reachable so the actions can explain themselves.
+    // Keep reachable so it can explain itself; menu actions themselves are gated.
     el.btnPages.disabled = false;
-    el.btnPages.title = hasDoc ? "Page and image tools" : "Open a PDF to use page tools";
+    el.btnPages.title = hasDoc
+      ? editing
+        ? "Page and image tools"
+        : "Switch to Edit mode to use page tools"
+      : "Open a PDF to use page tools";
+  }
+
+  if (el.btnModeToggle) {
+    el.btnModeToggle.disabled = !hasDoc;
+    el.btnModeToggle.title = hasDoc
+      ? editing
+        ? "Switch to View mode (Ctrl+E)"
+        : "Switch to Editor mode (Ctrl+E)"
+      : "Open a PDF to enable Editor mode";
   }
 }
 
@@ -314,6 +404,9 @@ function setActiveTool(tool) {
     ["text", el.toolText],
     ["draw", el.toolDraw],
     ["highlight", el.toolHighlight],
+    ["underline", el.toolUnderline],
+    ["strikeout", el.toolStrikeout],
+    ["freetext", el.toolFreetext],
     ["signature", el.toolSign],
   ];
   for (const [name, node] of tools) {
@@ -333,8 +426,21 @@ function setEditorMode(mode) {
 
 function applyEditorMode(tool) {
   if (!pdfViewer || !state.pdfDoc) return;
+  if (!isEditorMode()) {
+    // Convenience: entering editor mode is safe (no dirty-state risk).
+    if (modeController) modeController.enterEditorMode();
+    if (!isEditorMode()) {
+      setStatus("Switch to Editor mode to use editing tools.");
+      toast("Switch to Editor mode to edit this PDF.");
+      return;
+    }
+  }
   setActiveTool(tool);
   const T = AnnotationEditorType;
+
+  // Selection-dependent tools: prefer real DOM selection inside the viewer.
+  const needsSelection = ["highlight", "underline", "strikeout"].includes(tool);
+  const selectionPresent = hasTextSelection();
 
   switch (tool) {
     case "text":
@@ -342,13 +448,30 @@ function applyEditorMode(tool) {
       applySelectedFont(true);
       setStatus("Text mode: click on the page to add text (Unicode/Bangla supported)");
       break;
+    case "freetext":
+      setEditorMode(T.FREETEXT);
+      setStatus("Sticky note mode: click on the page to place a note");
+      break;
     case "draw":
       setEditorMode(T.INK);
       setStatus("Draw mode: draw on the page");
       break;
     case "highlight":
       setEditorMode(T.HIGHLIGHT);
+      if (needsSelection && !selectionPresent) toast("Tip: select text, then highlight.");
       setStatus("Highlight mode: select text to highlight");
+      break;
+    case "underline":
+      setEditorMode(T.UNDERLINE);
+      if (needsSelection && !selectionPresent) toast("Tip: select text, then underline.");
+      setStatus("Underline mode: select text to underline");
+      break;
+    case "strikeout":
+      // pdf.js 4.x has no STRIKEOUT editor type; best-effort: mark via highlight.
+      setEditorMode(T.HIGHLIGHT);
+      if (needsSelection && !selectionPresent) toast("Tip: select text to mark it.");
+      setStatus("Strikeout mode: marked with highlight (native strikeout editor unavailable)");
+      toast("True strikeout editing is not supported by this engine yet; marked with highlight.");
       break;
     case "signature":
       setEditorMode(T.STAMP);
@@ -1441,6 +1564,14 @@ function pickImageFile() {
  */
 async function startImageStamp() {
   if (!state.pdfDoc) return;
+  if (!isEditorMode()) {
+    if (modeController) modeController.enterEditorMode();
+    if (!isEditorMode()) {
+      setStatus("Switch to Editor mode to modify the document.");
+      toast("Switch to Editor mode to add images.");
+      return;
+    }
+  }
   closeAllMenus();
   const api = window.puthiflowApi;
 
@@ -1830,9 +1961,18 @@ function bindUi() {
   el.toolText = $("tool-text");
   el.toolDraw = $("tool-draw");
   el.toolHighlight = $("tool-highlight");
+  el.toolUnderline = $("tool-underline");
+  el.toolStrikeout = $("tool-strikeout");
+  el.toolFreetext = $("tool-freetext");
+  el.toolImage = $("tool-image");
   el.toolSign = $("tool-sign");
   el.btnSearchPrev = $("btn-search-prev");
   el.btnSearchNext = $("btn-search-next");
+  el.btnModeToggle = $("btn-mode-toggle");
+  el.btnModeToggleLabel = $("btn-mode-toggle-label");
+  el.modeIndicator = $("mode-indicator");
+  el.groupEditorTools = $("group-editor-tools");
+  el.groupFont = $("group-font");
 
   el.sigModal = $("sig-modal");
   el.sigCanvas = $("sig-canvas");
@@ -1875,6 +2015,8 @@ function bindUi() {
 
   on("btn-sidebar", "click", toggleSidebar);
   on("sidebar-scrim", "click", closeSidebar);
+
+  on("btn-mode-toggle", "click", toggleWorkspaceMode);
 
   on("btn-update", "click", () => {
     openUpdatePanel();
@@ -1921,7 +2063,11 @@ function bindUi() {
   on("tool-text", "click", () => applyEditorMode("text"));
   on("tool-draw", "click", () => applyEditorMode("draw"));
   on("tool-highlight", "click", () => applyEditorMode("highlight"));
+  on("tool-underline", "click", () => applyEditorMode("underline"));
+  on("tool-strikeout", "click", () => applyEditorMode("strikeout"));
   on("tool-sign", "click", () => applyEditorMode("signature"));
+  on("tool-freetext", "click", () => applyEditorMode("freetext"));
+  on("tool-image", "click", () => startImageStamp());
   on("font-select", "change", () => applySelectedFont());
 
   el.searchInput.addEventListener("keydown", (event) => {
@@ -1993,9 +2139,17 @@ function bindUi() {
   document.addEventListener("keydown", handleShortcut);
 }
 
-function runMenuAction(action) {
+function runMenuAction(action, { requiresEditor = true } = {}) {
   togglePagesMenu(false);
   closeSidebar();
+  if (requiresEditor && !isEditorMode()) {
+    if (modeController) modeController.enterEditorMode();
+    if (!isEditorMode()) {
+      setStatus("Switch to Editor mode to modify the document.");
+      toast("Switch to Editor mode to use page and image tools.");
+      return;
+    }
+  }
   Promise.resolve()
     .then(action)
     .catch((err) => {
@@ -2014,6 +2168,16 @@ function isTypingTarget(target) {
     tag === "SELECT" ||
     target.isContentEditable === true
   );
+}
+
+function hasTextSelection() {
+  const selection = window.getSelection ? window.getSelection() : null;
+  if (!selection || selection.isCollapsed) return false;
+  const text = (selection.toString() || "").trim();
+  if (!text) return false;
+  const anchor = selection.anchorNode;
+  const node = anchor && anchor.nodeType === 1 ? anchor : anchor && anchor.parentElement;
+  return Boolean(node && el.viewerContainer && el.viewerContainer.contains(node));
 }
 
 function handleShortcut(event) {
@@ -2050,9 +2214,17 @@ function handleShortcut(event) {
   } else if (key === "m") {
     event.preventDefault();
     runMenuAction(combinePdfs);
+  } else if (key === "e") {
+    event.preventDefault();
+    toggleWorkspaceMode();
   } else if (key === "i") {
     event.preventDefault();
-    convertImagesToPdf();
+    if (!isEditorMode()) {
+      setStatus("Switch to Editor mode to modify the document.");
+      toast("Switch to Editor mode to use image tools.");
+    } else {
+      convertImagesToPdf();
+    }
   } else if (key === "0") {
     event.preventDefault();
     fitWidth();
@@ -2189,6 +2361,13 @@ async function init() {
   bindUi();
   initViewer();
   initSignaturePad();
+
+  modeController = createModeController({
+    isDirty: () => Boolean(state.dirty),
+    onModeChange: (mode) => setWorkspaceMode(mode),
+  });
+  setWorkspaceMode(MODE_VIEW);
+
   updateUi();
   showEmpty();
   setStatus("Ready");
