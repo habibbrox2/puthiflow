@@ -14,6 +14,11 @@ on:
         required: true
         default: false
         type: boolean
+      confirm_protections:
+        description: 'Confirm release/v* and v* rulesets are active with GitHub Actions as the only bypass'
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -32,10 +37,15 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           SOURCE_REF: ${{ github.ref }}
+          CONFIRM_PROTECTIONS: ${{ inputs.confirm_protections }}
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" != "workflow_dispatch" || "$SOURCE_REF" != "refs/heads/main" ]]; then
             echo "::error::Production releases can only be manually dispatched from main."
+            exit 1
+          fi
+          if [[ "$CONFIRM_PROTECTIONS" != "true" ]]; then
+            echo "::error::Activate the documented release branch and tag rulesets before confirming this release."
             exit 1
           fi
 
