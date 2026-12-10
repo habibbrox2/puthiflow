@@ -92,6 +92,10 @@ class MockPDFViewer {
     if (doc) this.eventBus.dispatch("pagesinit", {});
   }
 
+  getPageView(index) {
+    return (this._pageViews || [])[index] || null;
+  }
+
   get pagesCount() {
     return this._pagesCount;
   }
@@ -120,9 +124,19 @@ class MockPDFViewer {
     this.eventBus.dispatch("scalechanging", { scale: this._scale });
   }
 
+  get annotationEditorMode() {
+    return this.editorMode ?? 0;
+  }
+
   set annotationEditorMode({ mode }) {
     if (!this._doc) throw new Error("The AnnotationEditor is not enabled.");
+    // Mirror pdf.js' own validation so a missing/renamed mode fails loudly.
+    if (![-1, 0, 3, 9, 13, 15].includes(mode)) {
+      throw new Error(`Invalid AnnotationEditor mode: ${mode}`);
+    }
+    if (this.editorMode === mode) return;
     this.editorMode = mode;
+    this.eventBus.dispatch("annotationeditormodechanged", { mode });
   }
 }
 
@@ -171,7 +185,16 @@ jest.mock("../src/vendor/pdfjs/web/pdf_viewer.mjs", () => ({
 function makeDoc(numPages) {
   const doc = {
     numPages,
-    getPage: jest.fn(async () => ({ getViewport: () => ({ width: 600, height: 800 }) })),
+    getPage: jest.fn(async () => ({
+      rotate: 0,
+      getViewport: (options = {}) => ({
+        width: 600,
+        height: 800,
+        scale: options.scale || 1,
+        rotation: options.rotation || 0,
+      }),
+      getTextContent: jest.fn(async () => ({ items: mockState.textItems || [] })),
+    })),
     destroy: jest.fn(async () => {}),
     saveDocument: jest.fn(async () => new Uint8Array([0x25, 0x50, 0x44, 0x46])),
   };
@@ -425,6 +448,15 @@ describe("document lifecycle", () => {
 
     click("tool-highlight");
     expect(mockState.viewer.editorMode).toBe(9);
+
+    // pdf.js 4.x has no underline or strikeout editor: both are honest
+    // highlight surrogates instead of dead modes.
+    click("tool-underline");
+    expect(mockState.viewer.editorMode).toBe(9);
+    expect($("status-text").textContent).toMatch(/underline/i);
+    click("tool-strikeout");
+    expect(mockState.viewer.editorMode).toBe(9);
+    expect($("status-text").textContent).toMatch(/strikeout/i);
 
     click("tool-select");
     expect(mockState.viewer.editorMode).toBe(0);
@@ -1094,5 +1126,127 @@ describe("in-app updates", () => {
 
   test("installed version is displayed in the top bar", async () => {
     expect($("update-version").textContent).toBe("v1.0.0");
+  });
+});
+
+describe("edit-text detection", () => {
+  test("outlines detected text zones and closes cleanly", async () => {
+    await openDoc("text.pdf", 1);
+    enterEditorMode();
+    await flush(2);
+
+    // The mock viewer does not build page DOM; provide the rendered page and
+    // its viewport/text content the way pdf.js would.
+    const pageEl = document.createElement("div");
+    pageEl.className = "page";
+    pageEl.dataset.pageNumber = "1";
+    $("viewerContainer").appendChild(pageEl);
+    mockState.viewer._pageViews = [
+      {
+        viewport: {
+          width: 600,
+          height: 800,
+          scale: 1,
+          rotation: 0,
+          transform: [1, 0, 0, 1, 0, 0],
+          rawDims: { pageWidth: 600, pageHeight: 800 },
+        },
+      },
+    ];
+    mockState.textItems = [
+      { str: "Hello world", width: 80, transform: [10, 0, 0, 10, 20, 760] },
+    ];
+
+    click("tool-edittext");
+    await flush(8);
+
+    expect($("editor-active-tool").textContent).toMatch(/Edit text/i);
+    expect($("text-zone").hidden).toBe(false);
+    expect($("text-zone").parentElement).toBe(pageEl);
+    expect($("text-zone-boxes").children.length).toBe(1);
+    expect($("status-text").textContent).toMatch(/detected text zones/i);
+
+    click("tool-select");
+    await flush(2);
+    expect($("text-zone").hidden).toBe(true);
+    expect($("text-zone-boxes").children.length).toBe(0);
+  });
+
+  test("replacement adds a freeText overlay above the original text", async () => {
+    await openDoc("replace.pdf", 1);
+    enterEditorMode();
+    await flush(2);
+
+    const pageEl = document.createElement("div");
+    pageEl.className = "page";
+    pageEl.dataset.pageNumber = "1";
+    $("viewerContainer").appendChild(pageEl);
+    mockState.viewer._pageViews = [
+      {
+        viewport: {
+          width: 600,
+          height: 800,
+          scale: 1,
+          rotation: 0,
+          transform: [1, 0, 0, 1, 0, 0],
+          rawDims: { pageWidth: 600, pageHeight: 800 },
+        },
+      },
+    ];
+    mockState.textItems = [
+      { str: "Hello world", width: 80, transform: [10, 0, 0, 10, 20, 760] },
+    ];
+
+    const editor = {
+      editorDiv: { textContent: "" },
+      enableEditMode: jest.fn(),
+      commit: jest.fn(),
+    };
+    const layer = {
+      div: document.createElement("div"),
+      createAndAddNewEditor: jest.fn(() => editor),
+    };
+    mockState.viewer._layerProperties = {
+      annotationEditorUIManager: {
+        getLayer: jest.fn(() => layer),
+        currentLayer: layer,
+      },
+    };
+
+    click("tool-edittext");
+    await flush(8);
+    $("text-zone-boxes").children[0].dispatchEvent(
+      new window.MouseEvent("click", { bubbles: true })
+    );
+    await flush(2);
+
+    expect($("text-zone-toolbar").hidden).toBe(false);
+    expect($("text-zone-toolbar").textContent).toMatch(/Hello world/);
+
+    const replace = Array.from($("text-zone-toolbar").querySelectorAll("button")).find(
+      (node) => node.textContent === "Replace"
+    );
+    replace.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    await flush(2);
+
+    const input = $("replace-input");
+    expect(input).toBeTruthy();
+    input.value = "Replaced line";
+    const place = Array.from($("text-zone-toolbar").querySelectorAll("button")).find(
+      (node) => node.textContent === "Place overlay"
+    );
+    place.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    await flush(10);
+
+    expect(layer.createAndAddNewEditor).toHaveBeenCalledTimes(1);
+    expect(layer.createAndAddNewEditor.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ offsetX: expect.any(Number), offsetY: expect.any(Number) })
+    );
+    expect(editor.editorDiv.textContent).toBe("Replaced line");
+    expect(editor.commit).toHaveBeenCalledTimes(1);
+    expect($("status-text").textContent).toMatch(/overlay added/i);
+
+    click("tool-select");
+    await flush(2);
   });
 });

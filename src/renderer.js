@@ -33,6 +33,11 @@ import {
   MIN_STAMP_DISPLAY_SIZE,
 } from "./stamp-overlay.js";
 import { normalizeRotation, viewportSize, viewportToPagePoint } from "./editor-geometry.js";
+import {
+  findTextLineAt,
+  layerOffsetForBox,
+  textBoxesForItems,
+} from "./text-detect.js";
 
 const AnnotationEditorType = pdfjsLib.AnnotationEditorType;
 
@@ -79,6 +84,7 @@ let eventBus;
 let pdfViewer;
 let pdfLinkService;
 let findController;
+let editorUIManager = null;
 let toastTimer = null;
 let busyDepth = 0;
 let choiceResolve = null;
@@ -339,6 +345,7 @@ function updateUi() {
   const editorTools = [
     el.toolSelect,
     el.toolText,
+    el.toolEditText,
     el.toolDraw,
     el.toolHighlight,
     el.toolUnderline,
@@ -347,6 +354,8 @@ function updateUi() {
     el.toolSign,
     el.toolImage,
     el.fontSelect,
+    el.textSize,
+    el.textColor,
   ];
   for (const node of editorTools) {
     if (node) node.disabled = !hasDoc || !editing;
@@ -413,9 +422,11 @@ function showEmpty() {
 
 function setActiveTool(tool) {
   state.editorMode = tool;
+  if (tool !== "edittext") stopTextDetection({ silent: true });
   const tools = [
     ["select", el.toolSelect],
     ["text", el.toolText],
+    ["edittext", el.toolEditText],
     ["draw", el.toolDraw],
     ["highlight", el.toolHighlight],
     ["underline", el.toolUnderline],
@@ -429,9 +440,10 @@ function setActiveTool(tool) {
   const labels = {
     select: "Select / Move",
     text: "Text",
+    edittext: "Edit text",
     draw: "Draw",
     highlight: "Highlight",
-    underline: "Underline",
+    underline: "Underline (marked)",
     strikeout: "Strike out (marked)",
     freetext: "Sticky note",
     signature: "Signature",
@@ -472,7 +484,12 @@ function applyEditorMode(tool) {
     case "text":
       setEditorMode(T.FREETEXT);
       applySelectedFont(true);
+      applyTextStyle(true);
       setStatus("Text mode: click on the page to add text (Unicode/Bangla supported)");
+      break;
+    case "edittext":
+      setEditorMode(T.NONE);
+      startTextDetection();
       break;
     case "freetext":
       setEditorMode(T.FREETEXT);
@@ -488,9 +505,11 @@ function applyEditorMode(tool) {
       setStatus("Highlight mode: select text to highlight");
       break;
     case "underline":
-      setEditorMode(T.UNDERLINE);
+      // pdf.js 4.x has no UNDERLINE editor type; best-effort: mark via highlight.
+      setEditorMode(T.HIGHLIGHT);
       if (needsSelection && !selectionPresent) toast("Tip: select text, then underline.");
-      setStatus("Underline mode: select text to underline");
+      setStatus("Underline mode: marked with highlight (native underline editor unavailable)");
+      toast("Native underline editing is not supported by this engine yet; marked with highlight.");
       break;
     case "strikeout":
       // pdf.js 4.x has no STRIKEOUT editor type; best-effort: mark via highlight.
@@ -530,6 +549,7 @@ async function getWorkingBytes() {
 
 async function destroyCurrentDocument() {
   cancelStampEditor({ silent: true });
+  stopTextDetection({ silent: true });
   const doc = state.pdfDoc;
   const task = state.loadingTask;
   state.pdfDoc = null;
@@ -564,6 +584,7 @@ async function destroyCurrentDocument() {
  */
 async function loadPdfFromArrayBuffer(arrayBuffer, name, filePath = null, options = {}) {
   cancelStampEditor({ silent: true });
+  stopTextDetection({ silent: true });
   const bytes = toBytes(arrayBuffer);
   if (!bytes || !bytes.byteLength) {
     setStatus("Failed to open PDF: the file is empty.");
@@ -954,7 +975,7 @@ function fontFamilyFor(font) {
 function applySelectedFont(quiet) {
   const font = (el.fontSelect && el.fontSelect.value) || "Nirmala UI";
   const family = fontFamilyFor(font);
-  document.documentElement.style.setProperty("--pf-editor-font", font);
+  document.documentElement.style.setProperty("--pf-editor-font", family);
 
   try {
     eventBus.dispatch("switchannotationeditorparams", { type: 1, value: family });
@@ -972,7 +993,7 @@ function applySelectedFont(quiet) {
     .annotationEditorLayer .freeTextEditor,
     .annotationEditorLayer .freeTextEditor .internal,
     .annotationEditorLayer .freeTextEditor .internal[contenteditable="true"] {
-      font-family: ${family} !important;
+      font-family: var(--pf-editor-font, ${family}) !important;
     }
   `;
 
@@ -1602,6 +1623,7 @@ async function startImageStamp() {
   }
   closeAllMenus();
   cancelStampEditor({ silent: true });
+  stopTextDetection({ silent: true });
   const api = window.puthiflowApi;
 
   let entry = null;
@@ -2099,6 +2121,442 @@ function initStampEditor() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Edit-text detection and replacement overlays                       */
+/* ------------------------------------------------------------------ */
+
+const textDetectState = {
+  active: false,
+  pageNumber: 1,
+  boxes: [],
+  selected: null,
+  view: null,
+  mode: "detect",
+  refreshToken: 0,
+};
+
+function pageElementFor(pageNumber) {
+  if (!el.viewerContainer) return null;
+  return el.viewerContainer.querySelector(
+    `.page[data-page-number="${Number(pageNumber) || 1}"]`
+  );
+}
+
+function hideTextZoneToolbar() {
+  if (el.textZoneToolbar) {
+    el.textZoneToolbar.hidden = true;
+    el.textZoneToolbar.textContent = "";
+  }
+}
+
+/** Applies the sidebar font size/colour to new and selected text editors. */
+function applyTextStyle(quiet) {
+  const size = Number(el.textSize && el.textSize.value) || 14;
+  const color = (el.textColor && el.textColor.value) || "#000000";
+  if (el.textSizeValue) el.textSizeValue.textContent = String(size);
+  try {
+    // 11 = FREETEXT_SIZE, 12 = FREETEXT_COLOR in pdf.js' parameter enum.
+    eventBus.dispatch("switchannotationeditorparams", { type: 11, value: size });
+    eventBus.dispatch("switchannotationeditorparams", { type: 12, value: color });
+  } catch (_) {
+    /* older pdf.js builds ignore editor params */
+  }
+  if (!quiet) setStatus(`Text style: ${size}px, ${color}`);
+}
+
+/** Starts the read-only text-zone detection overlay for the current page. */
+async function startTextDetection() {
+  if (!state.pdfDoc || !pdfViewer) {
+    setStatus("Open a PDF to detect text.");
+    return;
+  }
+  textDetectState.active = true;
+  if (el.viewerContainer) el.viewerContainer.classList.add("text-pick-mode");
+  applySelectedFont(true);
+  applyTextStyle(true);
+  setStatus("Edit text: detected text zones are outlined. Click one to replace it.");
+  await refreshTextDetection();
+}
+
+function stopTextDetection({ silent = false } = {}) {
+  const wasActive = textDetectState.active;
+  textDetectState.active = false;
+  textDetectState.boxes = [];
+  textDetectState.selected = null;
+  textDetectState.view = null;
+  textDetectState.mode = "detect";
+  textDetectState.refreshToken += 1;
+  if (el.viewerContainer) el.viewerContainer.classList.remove("text-pick-mode");
+  if (el.textZone) {
+    el.textZone.hidden = true;
+    if (el.textZoneBoxes) el.textZoneBoxes.textContent = "";
+  }
+  hideTextZoneToolbar();
+  if (wasActive && !silent) setStatus("Edit text mode closed");
+}
+
+/** Re-reads the current page's text positions and repaints the overlay. */
+async function refreshTextDetection() {
+  if (!textDetectState.active || !state.pdfDoc || !pdfViewer) return;
+  const pageNumber = Number(pdfViewer.currentPageNumber) || 1;
+  const pageElement = pageElementFor(pageNumber);
+  if (!pageElement || !el.textZone) return;
+  const pageView =
+    typeof pdfViewer.getPageView === "function"
+      ? pdfViewer.getPageView(pageNumber - 1)
+      : null;
+  if (!pageView || !pageView.viewport) return;
+
+  const viewport = pageView.viewport;
+  const token = ++textDetectState.refreshToken;
+  let page;
+  try {
+    page = await state.pdfDoc.getPage(pageNumber);
+  } catch (_) {
+    return;
+  }
+  let content;
+  try {
+    content = await page.getTextContent();
+  } catch (_) {
+    return;
+  }
+  if (token !== textDetectState.refreshToken || !textDetectState.active) return;
+
+  const raw = viewport.rawDims || {};
+  const scale = Number(viewport.scale) || Number(pdfViewer.currentScale) || 1;
+  textDetectState.pageNumber = pageNumber;
+  textDetectState.boxes = textBoxesForItems(
+    content.items,
+    viewport.transform,
+    scale
+  );
+  textDetectState.selected = null;
+  textDetectState.mode = "detect";
+  textDetectState.view = {
+    pageWidth: raw.pageWidth || viewport.width / scale,
+    pageHeight: raw.pageHeight || viewport.height / scale,
+    rotation: normalizeRotation(viewport.rotation),
+    scale,
+  };
+
+  pageElement.appendChild(el.textZone);
+  el.textZone.hidden = false;
+  hideTextZoneToolbar();
+  renderTextZoneBoxes();
+  if (!textDetectState.boxes.length) {
+    setStatus(
+      "No text zones found on this page. Scanned pages need OCR before text can be edited."
+    );
+  }
+}
+
+function renderTextZoneBoxes() {
+  const host = el.textZoneBoxes;
+  if (!host) return;
+  host.textContent = "";
+  const fragment = document.createDocumentFragment();
+  textDetectState.boxes.forEach((box, index) => {
+    const node = document.createElement("div");
+    node.className = "text-zone-box";
+    node.dataset.index = String(index);
+    node.style.left = `${box.left}px`;
+    node.style.top = `${box.top}px`;
+    node.style.width = `${Math.max(box.width, 2)}px`;
+    node.style.height = `${Math.max(box.height, 2)}px`;
+    node.title = box.text;
+    node.addEventListener("click", (event) => {
+      event.stopPropagation();
+      selectTextZone(box, index);
+    });
+    fragment.appendChild(node);
+  });
+  host.appendChild(fragment);
+}
+
+function markSelectedTextZone(index) {
+  if (!el.textZoneBoxes) return;
+  for (const node of el.textZoneBoxes.children) {
+    node.classList.toggle("selected", Number(node.dataset.index) === index);
+  }
+}
+
+function selectTextZone(box, index) {
+  const line = findTextLineAt(textDetectState.boxes, {
+    x: box.left + box.width / 2,
+    y: box.top + box.height / 2,
+  });
+  if (!line) return;
+  textDetectState.selected = line;
+  textDetectState.mode = "detect";
+  markSelectedTextZone(Number.isInteger(index) ? index : textDetectState.boxes.indexOf(box));
+  renderTextZoneToolbar();
+  setStatus(
+    "Replace adds an editable text overlay; the original text remains underneath."
+  );
+}
+
+function renderTextZoneToolbar() {
+  const toolbar = el.textZoneToolbar;
+  const selected = textDetectState.selected;
+  if (!toolbar || !selected) return;
+  toolbar.textContent = "";
+
+  const preview = document.createElement("div");
+  preview.className = "text-zone-preview";
+  preview.textContent = selected.text;
+  preview.title = selected.text;
+
+  const actions = document.createElement("div");
+  actions.className = "text-zone-actions";
+
+  const replace = document.createElement("button");
+  replace.className = "btn-primary";
+  replace.type = "button";
+  replace.textContent = "Replace";
+  replace.addEventListener("click", showReplaceForm);
+
+  const close = document.createElement("button");
+  close.className = "btn-secondary text-zone-close";
+  close.type = "button";
+  close.textContent = "Close";
+  close.addEventListener("click", () => applyEditorMode("select"));
+
+  actions.append(replace, close);
+  toolbar.append(preview, actions);
+  toolbar.hidden = false;
+  positionTextZoneToolbar();
+}
+
+function showReplaceForm() {
+  const toolbar = el.textZoneToolbar;
+  const selected = textDetectState.selected;
+  if (!toolbar || !selected) return;
+  textDetectState.mode = "replace";
+  toolbar.textContent = "";
+
+  const original = document.createElement("div");
+  original.className = "replace-original";
+  original.textContent = selected.text;
+
+  const label = document.createElement("label");
+  label.className = "replace-label";
+  label.htmlFor = "replace-input";
+  label.textContent = "Replacement text";
+
+  const input = document.createElement("textarea");
+  input.id = "replace-input";
+  input.value = selected.text;
+  input.spellcheck = false;
+  input.setAttribute("aria-label", "Replacement text");
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      confirmTextOverlay();
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      textDetectState.mode = "detect";
+      renderTextZoneToolbar();
+    }
+  });
+
+  const actions = document.createElement("div");
+  actions.className = "text-zone-actions";
+
+  const place = document.createElement("button");
+  place.className = "btn-primary";
+  place.type = "button";
+  place.textContent = "Place overlay";
+  place.addEventListener("click", confirmTextOverlay);
+
+  const cancel = document.createElement("button");
+  cancel.className = "btn-secondary";
+  cancel.type = "button";
+  cancel.textContent = "Cancel";
+  cancel.addEventListener("click", () => {
+    textDetectState.mode = "detect";
+    renderTextZoneToolbar();
+  });
+
+  actions.append(place, cancel);
+  toolbar.append(original, label, input, actions);
+  toolbar.hidden = false;
+  positionTextZoneToolbar();
+  input.focus();
+  input.select();
+}
+
+function positionTextZoneToolbar() {
+  const toolbar = el.textZoneToolbar;
+  const selected = textDetectState.selected;
+  if (!toolbar || !selected) return;
+  const host = el.textZone;
+  const bounds = host
+    ? { width: host.clientWidth, height: host.clientHeight }
+    : { width: 0, height: 0 };
+  const rect = selected.rect;
+  const width = toolbar.offsetWidth || 240;
+  const height = toolbar.offsetHeight || 64;
+  let left = rect.left + rect.width / 2;
+  left = Math.min(Math.max(left, width / 2 + 6), Math.max(width / 2 + 6, bounds.width - width / 2 - 6));
+  let top = rect.top + rect.height + 8;
+  if (bounds.height && top + height > bounds.height - 6) {
+    top = Math.max(6, rect.top - height - 8);
+  }
+  toolbar.style.left = `${left}px`;
+  toolbar.style.top = `${top}px`;
+}
+
+/** Resolves once pdf.js has switched the annotation editor mode. */
+function switchAnnotationEditorMode(mode) {
+  return new Promise((resolve, reject) => {
+    if (!pdfViewer) {
+      reject(new Error("The viewer is not ready."));
+      return;
+    }
+    let settled = false;
+    let timer = null;
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      if (eventBus && typeof eventBus.off === "function") {
+        eventBus.off("annotationeditormodechanged", onChange);
+      }
+    };
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (error) reject(error);
+      else resolve();
+    };
+    const onChange = (data) => {
+      if (!data || data.mode === mode) finish();
+    };
+    try {
+      if (pdfViewer.annotationEditorMode === mode) {
+        finish();
+        return;
+      }
+    } catch (_) {
+      /* the getter throws before a document is attached */
+    }
+    if (eventBus && typeof eventBus.on === "function") {
+      eventBus.on("annotationeditormodechanged", onChange);
+    }
+    // Never leave the UI waiting forever if a viewer build skips the event.
+    timer = setTimeout(
+      () => finish(new Error("Timed out switching the text editor mode.")),
+      4000
+    );
+    try {
+      pdfViewer.annotationEditorMode = { mode };
+    } catch (error) {
+      finish(error);
+    }
+  });
+}
+
+/**
+ * Commits a pdf.js freeText annotation at `box` (display pixels). The PDF text
+ * is never rewritten: the annotation sits on top of the original glyphs.
+ */
+async function insertTextOverlay({ pageNumber, box, text, fontSize, color }) {
+  const view = textDetectState.view;
+  if (!view) throw new Error("The page view is unavailable.");
+  if (!text) throw new Error("The replacement text is empty.");
+  const ui =
+    editorUIManager ||
+    (pdfViewer._layerProperties && pdfViewer._layerProperties.annotationEditorUIManager);
+  if (!ui || typeof ui.getLayer !== "function") {
+    throw new Error("The text editor layer is not ready. Reopen Editor mode and try again.");
+  }
+
+  const offset = layerOffsetForBox(box, view);
+  await switchAnnotationEditorMode(AnnotationEditorType.FREETEXT);
+
+  let editor = null;
+  let failure = null;
+  try {
+    const layer = ui.getLayer(pageNumber - 1) || ui.currentLayer;
+    if (!layer || typeof layer.createAndAddNewEditor !== "function") {
+      throw new Error("The page editor layer is missing. Scroll the page into view.");
+    }
+    editor = layer.createAndAddNewEditor(
+      { offsetX: offset.x, offsetY: offset.y },
+      false,
+      { fontSize, color }
+    );
+    if (!editor) throw new Error("The text editor could not be created.");
+    if (typeof editor.enableEditMode === "function") editor.enableEditMode();
+    if (editor.editorDiv) editor.editorDiv.textContent = text;
+    if (typeof editor.commit === "function") editor.commit();
+  } catch (error) {
+    failure = error;
+  }
+
+  try {
+    await switchAnnotationEditorMode(AnnotationEditorType.NONE);
+  } catch (_) {
+    /* restoring view mode is best-effort */
+  }
+  if (failure) throw failure;
+  return editor;
+}
+
+async function confirmTextOverlay() {
+  const selected = textDetectState.selected;
+  if (!selected) return;
+  const input = document.getElementById("replace-input");
+  const text = input ? input.value.trim() : "";
+  if (!text) {
+    toast("Type replacement text, or Cancel.");
+    if (input) input.focus();
+    return;
+  }
+  // A freeText editor is anchored on its text baseline, so the detected line
+  // bottom (baseline) is the offset, and the line height becomes the default
+  // font size so the replacement matches what it covers.
+  const view = textDetectState.view;
+  const scale = view && view.scale > 0 ? view.scale : 1;
+  const detected = Math.round((selected.rect.height || 0) / scale);
+  const fontSize = Math.min(72, Math.max(6, detected || Number(el.textSize && el.textSize.value) || 14));
+  const color = (el.textColor && el.textColor.value) || "#000000";
+  const anchor = {
+    left: selected.rect.left,
+    top: selected.rect.top + selected.rect.height,
+    width: selected.rect.width,
+    height: selected.rect.height,
+  };
+  if (el.textSize && detected) {
+    el.textSize.value = String(fontSize);
+    if (el.textSizeValue) el.textSizeValue.textContent = String(fontSize);
+  }
+  showBusy("Adding text overlay…");
+  try {
+    await insertTextOverlay({
+      pageNumber: textDetectState.pageNumber,
+      box: anchor,
+      text,
+      fontSize,
+      color,
+    });
+    markDirty(true);
+    textDetectState.mode = "detect";
+    hideTextZoneToolbar();
+    setStatus("Text overlay added over the original (original text remains underneath).");
+    toast("Text overlay added. The original text is still underneath.");
+    refreshTextDetection().catch(() => {});
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err);
+    setStatus(`Could not add the text overlay: ${message}`);
+    toast(`Could not add text overlay: ${message}`);
+  } finally {
+    hideBusy();
+  }
+}
+
+
+/* ------------------------------------------------------------------ */
 /* In-app updates                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -2381,6 +2839,7 @@ function bindUi() {
 
   el.toolSelect = $("tool-select");
   el.toolText = $("tool-text");
+  el.toolEditText = $("tool-edittext");
   el.toolDraw = $("tool-draw");
   el.toolHighlight = $("tool-highlight");
   el.toolUnderline = $("tool-underline");
@@ -2397,6 +2856,12 @@ function bindUi() {
   el.groupFont = $("group-font");
   el.editorSidebar = $("editor-sidebar");
   el.editorActiveTool = $("editor-active-tool");
+  el.textSize = $("text-size");
+  el.textSizeValue = $("text-size-value");
+  el.textColor = $("text-color");
+  el.textZone = $("text-zone");
+  el.textZoneBoxes = $("text-zone-boxes");
+  el.textZoneToolbar = $("text-zone-toolbar");
   el.stampEditor = $("stamp-editor");
   el.stampEditorFrame = $("stamp-editor-frame");
   el.stampEditorImg = $("stamp-editor-img");
@@ -2491,6 +2956,7 @@ function bindUi() {
 
   on("tool-select", "click", () => applyEditorMode("select"));
   on("tool-text", "click", () => applyEditorMode("text"));
+  on("tool-edittext", "click", () => applyEditorMode("edittext"));
   on("tool-draw", "click", () => applyEditorMode("draw"));
   on("tool-highlight", "click", () => applyEditorMode("highlight"));
   on("tool-underline", "click", () => applyEditorMode("underline"));
@@ -2499,6 +2965,8 @@ function bindUi() {
   on("tool-freetext", "click", () => applyEditorMode("freetext"));
   on("tool-image", "click", () => startImageStamp());
   on("font-select", "change", () => applySelectedFont());
+  on("text-size", "input", () => applyTextStyle(true));
+  on("text-color", "input", () => applyTextStyle(true));
 
   el.searchInput.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
@@ -2704,14 +3172,22 @@ function initViewer() {
   });
   pdfLinkService.setViewer(pdfViewer);
 
+  eventBus.on("annotationeditoruimanager", (data) => {
+    if (data && data.uiManager) editorUIManager = data.uiManager;
+  });
+
   eventBus.on("pagesinit", () => {
     pdfViewer.currentScaleValue = "page-width";
     updateUi();
   });
-  eventBus.on("pagechanging", () => updateUi());
+  eventBus.on("pagechanging", () => {
+    updateUi();
+    if (textDetectState.active) setTimeout(refreshTextDetection, 0);
+  });
   eventBus.on("scalechanging", () => {
     updateUi();
     if (stampEditorState.active) setTimeout(refreshStampEditor, 0);
+    if (textDetectState.active) setTimeout(refreshTextDetection, 0);
   });
   eventBus.on("pagerendered", (data) => {
     if (
@@ -2720,6 +3196,13 @@ function initViewer() {
       data.pageNumber === stampEditorState.pageNumber
     ) {
       refreshStampEditor();
+    }
+    if (
+      textDetectState.active &&
+      data &&
+      data.pageNumber === textDetectState.pageNumber
+    ) {
+      refreshTextDetection();
     }
   });
   eventBus.on("annotationeditorstateschanged", () => markDirty(true));
