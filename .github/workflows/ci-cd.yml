@@ -1,6 +1,8 @@
 name: CI Test
 
 on:
+  workflow_dispatch:
+
   push:
     branches: [main, clean-main]
   pull_request:
