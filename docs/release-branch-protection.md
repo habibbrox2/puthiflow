@@ -18,7 +18,7 @@ bypass actors if humans must not write these refs.
 - Name: Workflow-only release branches
 - Enforcement: Active
 - Target: Branch
-- Include pattern: refs/heads/release/*
+- Include pattern: refs/heads/release/v*
 - Bypass: GitHub Actions integration, Always
 - Rules: Restrict creations, Restrict updates, Restrict deletions, Block force pushes
 
