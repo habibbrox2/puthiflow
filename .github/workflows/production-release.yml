@@ -100,18 +100,53 @@ jobs:
           TAG="v$VERSION"
           RELEASE_BRANCH="release/v$VERSION"
 
+          TAG_EXISTS=false
+          EXISTING_TAG_SHA=""
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            TAG_EXISTS=true
+            git fetch origin "refs/tags/$TAG:refs/tags/$TAG"
+            EXISTING_TAG_SHA="$(git rev-parse "$TAG^{commit}")"
+          fi
+
           if git ls-remote --exit-code --heads origin "refs/heads/$RELEASE_BRANCH" >/dev/null 2>&1; then
             git fetch origin "refs/heads/$RELEASE_BRANCH:refs/remotes/origin/$RELEASE_BRANCH"
             RELEASE_SHA="$(git rev-parse "refs/remotes/origin/$RELEASE_BRANCH")"
             PARENT_SHA="$(git rev-parse "$RELEASE_SHA^")"
             SUBJECT="$(git show -s --format=%s "$RELEASE_SHA")"
             BRANCH_VERSION="$(git show "$RELEASE_SHA:package.json" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(JSON.parse(s).version))")"
-            if [[ "$PARENT_SHA" != "$MAIN_SHA" || "$SUBJECT" != "chore(release): $TAG" || "$BRANCH_VERSION" != "$VERSION" ]]; then
-              echo "::error::Existing $RELEASE_BRANCH does not match current main and expected release metadata. Refusing to overwrite it."
+
+            if [[ "$SUBJECT" != "chore(release): $TAG" || "$BRANCH_VERSION" != "$VERSION" ]] || ! git merge-base --is-ancestor "$PARENT_SHA" "$MAIN_SHA"; then
+              echo "::error::Existing $RELEASE_BRANCH has unexpected release metadata or is not based on current main history. Refusing to overwrite it."
               exit 1
             fi
-            echo "Reusing verified recovery branch $RELEASE_BRANCH at $RELEASE_SHA."
+
+            if [[ "$TAG_EXISTS" == "true" ]]; then
+              if [[ "$EXISTING_TAG_SHA" != "$RELEASE_SHA" ]]; then
+                echo "::error::Tag $TAG exists but does not point to the existing recovery branch commit."
+                exit 1
+              fi
+              echo "Resuming tagged release $TAG from verified recovery branch $RELEASE_BRANCH."
+            elif [[ "$PARENT_SHA" != "$MAIN_SHA" ]]; then
+              # The untagged branch was created from an older main commit.
+              # Recreate it from current main so the release includes all merged changes.
+              echo "Replacing stale, untagged recovery branch from an older main commit."
+              git push origin --delete "$RELEASE_BRANCH"
+              git checkout -b "$RELEASE_BRANCH" "$MAIN_SHA"
+              npm version "$BUMP_TYPE" --no-git-tag-version
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git add package.json package-lock.json
+              git commit -m "chore(release): $TAG"
+              RELEASE_SHA="$(git rev-parse HEAD)"
+              git push origin "HEAD:refs/heads/$RELEASE_BRANCH"
+            else
+              echo "Reusing verified release branch $RELEASE_BRANCH at $RELEASE_SHA."
+            fi
           else
+            if [[ "$TAG_EXISTS" == "true" ]]; then
+              echo "::error::Tag $TAG exists but its recovery branch is missing. Refusing to rebuild from a different commit."
+              exit 1
+            fi
             git checkout -b "$RELEASE_BRANCH" "$MAIN_SHA"
             npm version "$BUMP_TYPE" --no-git-tag-version
             git config user.name "github-actions[bot]"
@@ -122,13 +157,7 @@ jobs:
             git push origin "HEAD:refs/heads/$RELEASE_BRANCH"
           fi
 
-          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
-            git fetch origin "refs/tags/$TAG:refs/tags/$TAG"
-            EXISTING_TAG_SHA="$(git rev-parse "$TAG^{commit}")"
-            if [[ "$EXISTING_TAG_SHA" != "$RELEASE_SHA" ]]; then
-              echo "::error::Tag $TAG already exists but points to a different commit."
-              exit 1
-            fi
+          if [[ "$TAG_EXISTS" == "true" ]]; then
             echo "Reusing verified tag $TAG."
           else
             git tag -a "$TAG" "$RELEASE_SHA" -m "PuthiFlow $TAG"
