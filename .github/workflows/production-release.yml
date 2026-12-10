@@ -3,10 +3,15 @@ name: Production Release
 on:
   workflow_dispatch:
     inputs:
-      release_tag:
-        description: 'Release tag (must match package.json version, e.g. v1.0.0)'
+      bump_type:
+        description: 'Automatically increment the package version'
         required: true
-        type: string
+        default: patch
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
       prerelease:
         description: 'Mark this release as a prerelease'
         required: true
@@ -24,42 +29,76 @@ env:
   NODE_VERSION: '24.x'
 
 jobs:
-  validate:
-    name: Validate production release request
+  version:
+    name: Increment version and create release tag
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
-      - name: Checkout
+      - name: Checkout main
         uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Validate branch, tag and version
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Validate release source
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_REF}" != "refs/heads/main" ]]; then
+          test "${GITHUB_REF}" = "refs/heads/main" || {
             echo "::error::Production releases must be dispatched from main."
             exit 1
-          fi
+          }
+          git pull --ff-only origin main
+          git ls-files --error-unmatch package-lock.json >/dev/null
+
+      - name: Automatically increment package version
+        id: version
+        env:
+          BUMP_TYPE: ${{ inputs.bump_type }}
+        run: |
+          set -euo pipefail
+          npm version "$BUMP_TYPE" --no-git-tag-version
           VERSION="$(node -p "require('./package.json').version")"
-          EXPECTED_TAG="v${VERSION}"
-          if [[ "$RELEASE_TAG" != "$EXPECTED_TAG" ]]; then
-            echo "::error::Tag must be $EXPECTED_TAG to match package.json (found: $RELEASE_TAG)"
+          TAG="v$VERSION"
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::Release tag $TAG already exists."
             exit 1
           fi
-          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
-            echo "::error::Tag $RELEASE_TAG already exists."
-            exit 1
-          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Commit version and push release tag
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json
+          git commit -m "chore(release): $RELEASE_TAG"
+          git tag -a "$RELEASE_TAG" -m "PuthiFlow $RELEASE_TAG"
+          git push origin HEAD:main
+          git push origin "$RELEASE_TAG"
 
   build-portable:
     name: Build Windows Portable
-    needs: validate
+    needs: version
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout
+      - name: Checkout release tag
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -93,12 +132,14 @@ jobs:
 
   build-installer:
     name: Build Windows NSIS Installer
-    needs: validate
+    needs: version
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - name: Checkout
+      - name: Checkout release tag
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -132,7 +173,7 @@ jobs:
 
   publish:
     name: Publish GitHub Production Release
-    needs: [build-portable, build-installer]
+    needs: [version, build-portable, build-installer]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -152,11 +193,11 @@ jobs:
         working-directory: release-assets
         run: sha256sum * > SHA256SUMS.txt
 
-      - name: Publish GitHub Release
+      - name: Publish GitHub Production Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.release_tag }}
-          name: PuthiFlow ${{ inputs.release_tag }}
+          tag_name: ${{ needs.version.outputs.tag }}
+          name: PuthiFlow ${{ needs.version.outputs.tag }}
           files: release-assets/*
           generate_release_notes: true
           draft: false
