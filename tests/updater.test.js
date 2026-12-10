@@ -11,6 +11,7 @@
 const {
   UPDATE_STATUS,
   areUpdatesDisabled,
+  CHECK_INTERVAL_MS,
   createUpdater,
   normalizeVersion,
 } = require("../src/updater");
@@ -213,6 +214,65 @@ describe("update lifecycle", () => {
       canDownload: false,
       canInstall: false,
     });
+  });
+
+  test("coalesces concurrent update checks into one network request", async () => {
+    const { updater, autoUpdater } = makeHarness();
+    let resolveCheck;
+    autoUpdater.checkForUpdates.mockImplementation(
+      () => new Promise((resolve) => { resolveCheck = resolve; })
+    );
+
+    const first = updater.check();
+    const second = updater.check();
+    expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+    resolveCheck({ updateInfo: {} });
+    await Promise.all([first, second]);
+  });
+
+  test("does not allow download from an error state without a fresh availability event", async () => {
+    const { updater, autoUpdater } = makeHarness();
+    autoUpdater.emit("error", new Error("temporary failure"));
+
+    await updater.download();
+    expect(autoUpdater.downloadUpdate).not.toHaveBeenCalled();
+    expect(updater.snapshot().status).toBe(UPDATE_STATUS.ERROR);
+  });
+
+  test("schedules one startup check and a six-hour interval, then disposes both", () => {
+    jest.useFakeTimers();
+    try {
+      const { updater, autoUpdater } = makeHarness();
+      updater.scheduleAutoCheck();
+      updater.scheduleAutoCheck();
+
+      jest.advanceTimersByTime(4000);
+      expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+
+      autoUpdater.emit("update-not-available", { version: "1.0.0" });
+      jest.advanceTimersByTime(CHECK_INTERVAL_MS);
+      expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(2);
+
+      updater.dispose();
+      jest.advanceTimersByTime(CHECK_INTERVAL_MS * 2);
+      expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("does not run a periodic check while an update is available or downloading", () => {
+    jest.useFakeTimers();
+    try {
+      const { updater, autoUpdater } = makeHarness();
+      updater.scheduleAutoCheck();
+      autoUpdater.emit("update-available", { version: "1.1.0" });
+      jest.advanceTimersByTime(CHECK_INTERVAL_MS + 4000);
+      expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+    } finally {
+      updater.dispose();
+      jest.useRealTimers();
+    }
   });
 
   test("broadcast is skipped when the window is gone", () => {
