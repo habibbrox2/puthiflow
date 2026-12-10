@@ -55,6 +55,19 @@ describe("structural operations (real pdf-lib runner)", () => {
     expect(names).toMatch(/addImageStamp rejects out-of-range pages/);
   });
 
+  test("verifies the painted stamp geometry across rotations", () => {
+    const names = report.checks.map((check) => check.name).join("\n");
+    for (const rotation of [0, 90, 180, 270]) {
+      expect(names).toMatch(
+        new RegExp(`addImageStamp rotation ${rotation} centres the stamp`)
+      );
+      expect(names).toMatch(
+        new RegExp(`addImageStamp rotation ${rotation} keeps the requested size`)
+      );
+    }
+    expect(names).toMatch(/derives a square stamp's height from its aspect ratio/);
+  });
+
   test("converts images into one PDF page per image", () => {
     const names = report.checks.map((check) => check.name).join("\n");
     expect(names).toMatch(/imagesToPdf makes one page per image/);

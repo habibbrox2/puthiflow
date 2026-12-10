@@ -20,6 +20,19 @@ import {
   rotatePage,
 } from "./pdf-ops.js";
 import { createModeController, MODE_EDITOR, MODE_VIEW } from "./mode-controller.js";
+import {
+  constrainStampBox,
+  moveStampBox,
+  normalizeAngle,
+  resizeStampBox,
+  rotatedHalfExtents,
+  rotationFromPointer,
+  snapRotation,
+  stampBoxFromRatios,
+  stampRatiosFromBox,
+  MIN_STAMP_DISPLAY_SIZE,
+} from "./stamp-overlay.js";
+import { normalizeRotation, viewportSize, viewportToPagePoint } from "./editor-geometry.js";
 
 const AnnotationEditorType = pdfjsLib.AnnotationEditorType;
 
@@ -150,6 +163,7 @@ function setWorkspaceMode(mode) {
   // Leaving editor mode: drop transient edit state to avoid confusing the user.
   if (!editing) {
     cancelImageStamp();
+    cancelStampEditor({ silent: true });
     closeAllMenus();
     setActiveTool("select");
     if (pdfViewer) {
@@ -515,6 +529,7 @@ async function getWorkingBytes() {
 }
 
 async function destroyCurrentDocument() {
+  cancelStampEditor({ silent: true });
   const doc = state.pdfDoc;
   const task = state.loadingTask;
   state.pdfDoc = null;
@@ -548,6 +563,7 @@ async function destroyCurrentDocument() {
  * one parses successfully, so a failed open never destroys what the user sees.
  */
 async function loadPdfFromArrayBuffer(arrayBuffer, name, filePath = null, options = {}) {
+  cancelStampEditor({ silent: true });
   const bytes = toBytes(arrayBuffer);
   if (!bytes || !bytes.byteLength) {
     setStatus("Failed to open PDF: the file is empty.");
@@ -1585,6 +1601,7 @@ async function startImageStamp() {
     }
   }
   closeAllMenus();
+  cancelStampEditor({ silent: true });
   const api = window.puthiflowApi;
 
   let entry = null;
@@ -1630,62 +1647,455 @@ function cancelImageStamp() {
   setStatus("Image placement cancelled");
 }
 
-/**
- * A displayed page may be rotated. Convert a click position measured on the
- * displayed page into unrotated page fractions (origin top-left) for pdf-lib.
- */
-function mapRatioForRotation(rotation, xRatio, yRatio) {
-  switch (((Number(rotation) % 360) + 360) % 360) {
-    case 90:
-      return { x: yRatio, y: 1 - xRatio };
-    case 180:
-      return { x: 1 - xRatio, y: 1 - yRatio };
-    case 270:
-      return { x: 1 - yRatio, y: xRatio };
-    default:
-      return { x: xRatio, y: yRatio };
-  }
-}
-
+/** Starts the on-page stamp editor at the click position. */
 async function handleStampPlacement(event) {
   if (!state.pendingStampBytes || !state.pdfDoc) return;
-  const pageElement = event.target && event.target.closest
-    ? event.target.closest(".page")
-    : null;
+  const target = event.target;
+  const pageElement =
+    target && target.closest ? target.closest(".page") : null;
   if (!pageElement) return;
+  if (target.closest && target.closest("#stamp-editor")) return;
 
-  const rect = pageElement.getBoundingClientRect();
-  if (!rect.width || !rect.height) return;
-  const xRatio = Math.min(Math.max((event.clientX - rect.left) / rect.width, 0), 1);
-  const yRatio = Math.min(Math.max((event.clientY - rect.top) / rect.height, 0), 1);
   const pageNumber = Number(pageElement.dataset.pageNumber) || 1;
-
-  let rotation = 0;
-  try {
-    const page = await state.pdfDoc.getPage(pageNumber);
-    rotation = page.rotate || 0;
-  } catch (_) {
-    rotation = 0;
-  }
-  const mapped = mapRatioForRotation(rotation, xRatio, yRatio);
   const bytes = state.pendingStampBytes;
   const mimeType = state.pendingStampType || "image/png";
 
-  cancelImageStamp();
+  // Leave stamp mode so the editor takes over.
+  if (el.viewerContainer) el.viewerContainer.classList.remove("stamp-mode");
+  state.pendingStampBytes = null;
+  state.pendingStampType = null;
+
+  try {
+    await beginStampEditor({
+      pageElement,
+      pageNumber,
+      clientPoint: { x: event.clientX, y: event.clientY },
+      imageBytes: bytes,
+      mimeType,
+    });
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err);
+    setStatus(`Could not start image placement: ${message}`);
+    toast(`Could not start image placement: ${message}`);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* On-page image stamp editor                                         */
+/* ------------------------------------------------------------------ */
+
+const STAMP_DEFAULT_WIDTH_RATIO = 0.32;
+const STAMP_MIN_RATIO = 0.02;
+
+/** State for the on-page image-stamp editor (placement is not yet committed). */
+const stampEditorState = {
+  active: false,
+  root: null,
+  pageNumber: 1,
+  pageWidth: 600,
+  pageHeight: 800,
+  displayRotation: 0,
+  scale: 1,
+  imageBytes: null,
+  mimeType: "image/png",
+  previewUrl: null,
+  box: null,
+  drag: null,
+};
+
+function stampEditorView() {
+  const editor = stampEditorState;
+  return {
+    pageWidth: editor.pageWidth,
+    pageHeight: editor.pageHeight,
+    displayRotation: editor.displayRotation,
+    scale: editor.scale,
+  };
+}
+
+function stampEditorRootRect() {
+  const root = stampEditorState.root;
+  return root
+    ? root.getBoundingClientRect()
+    : { left: 0, top: 0, width: 0, height: 0 };
+}
+
+function stampEditorPointer(event) {
+  const rect = stampEditorRootRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+
+async function stampPageInfo(pageNumber) {
+  const page = await state.pdfDoc.getPage(pageNumber);
+  const base = page.getViewport({ scale: 1, rotation: 0 });
+  return {
+    pageNumber,
+    pageWidth: base.width > 0 ? base.width : 600,
+    pageHeight: base.height > 0 ? base.height : 800,
+    displayRotation: normalizeRotation(page.rotate || 0),
+  };
+}
+
+/** CSS px per PDF point, measured from the overlay that covers the page. */
+function stampScaleFromRoot(info, rect) {
+  const unit = viewportSize({ ...info, scale: 1 });
+  if (rect.width > 0 && unit.width > 0) return rect.width / unit.width;
+  const fallback = pdfViewer ? Number(pdfViewer.currentScale) : 1;
+  return fallback > 0 ? fallback : 1;
+}
+
+function createStampPreviewUrl(bytes, mimeType) {
+  try {
+    if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+      return URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+    }
+  } catch (_) {
+    /* blob URLs unavailable in this environment */
+  }
+  return null;
+}
+
+function loadStampPreview(url) {
+  const img = el.stampEditorImg;
+  if (!img || !url) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let timer = null;
+    const finish = (value) => {
+      clearTimeout(timer);
+      img.removeEventListener("load", onLoad);
+      img.removeEventListener("error", onError);
+      resolve(value);
+    };
+    const onLoad = () => finish(img);
+    const onError = () => finish(null);
+    // A corrupt preview must never block placement.
+    timer = setTimeout(() => finish(null), 2000);
+    img.addEventListener("load", onLoad);
+    img.addEventListener("error", onError);
+    img.src = url;
+  });
+}
+
+function revokeStampPreviewUrl() {
+  const url = stampEditorState.previewUrl;
+  if (url) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch (_) {
+      /* already revoked */
+    }
+  }
+  stampEditorState.previewUrl = null;
+}
+
+/**
+ * Shows the draggable/resizable stamp box on `pageElement`, centred on the
+ * click, using the image's natural aspect ratio for the initial height.
+ */
+async function beginStampEditor({
+  pageElement,
+  pageNumber,
+  clientPoint,
+  imageBytes,
+  mimeType,
+}) {
+  const info = await stampPageInfo(pageNumber);
+  const root = el.stampEditor;
+  if (!root) throw new Error("The stamp editor is unavailable.");
+
+  cancelStampEditor({ silent: true });
+  pageElement.appendChild(root);
+  root.hidden = false;
+
+  try {
+    const rect = root.getBoundingClientRect();
+    const scale = stampScaleFromRoot(info, rect);
+    const view = { ...info, scale };
+    const displayPoint = {
+      x: clientPoint.x - rect.left,
+      y: clientPoint.y - rect.top,
+    };
+    const point = viewportToPagePoint(displayPoint, view);
+    const xRatio = Math.min(Math.max(point.x / info.pageWidth, 0), 1);
+    const yRatio = Math.min(Math.max(1 - point.y / info.pageHeight, 0), 1);
+
+    const previewUrl = createStampPreviewUrl(imageBytes, mimeType);
+    const image = await loadStampPreview(previewUrl);
+    const aspect =
+      image && image.naturalWidth > 0 ? image.naturalHeight / image.naturalWidth : 1;
+
+    let widthRatio = STAMP_DEFAULT_WIDTH_RATIO;
+    let heightRatio = (widthRatio * info.pageWidth * aspect) / info.pageHeight;
+    if (heightRatio > 1) {
+      heightRatio = 1;
+      widthRatio = (heightRatio * info.pageHeight) / (info.pageWidth * aspect);
+    } else if (heightRatio < STAMP_MIN_RATIO) {
+      heightRatio = STAMP_MIN_RATIO;
+      widthRatio = (heightRatio * info.pageHeight) / (info.pageWidth * aspect);
+    }
+
+    Object.assign(stampEditorState, {
+      active: true,
+      root,
+      pageNumber,
+      pageWidth: info.pageWidth,
+      pageHeight: info.pageHeight,
+      displayRotation: info.displayRotation,
+      scale,
+      imageBytes,
+      mimeType,
+      previewUrl,
+      drag: null,
+    });
+    stampEditorState.box = stampBoxFromRatios(
+      { widthRatio, heightRatio, xRatio, yRatio, rotation: 0 },
+      stampEditorView()
+    );
+
+    if (el.stampEditorImg) {
+      el.stampEditorImg.hidden = !previewUrl;
+      if (!previewUrl) el.stampEditorImg.src = "";
+    }
+    renderStampEditor();
+    setStatus(
+      "Drag to move; corner handles resize; the top handle rotates. Enter places, Esc cancels."
+    );
+    return true;
+  } catch (err) {
+    disposeStampEditor();
+    throw err;
+  }
+}
+
+/** Repaints the frame, handles and floating toolbar from `stampEditorState`. */
+function renderStampEditor() {
+  const editor = stampEditorState;
+  const box = editor.box;
+  if (!editor.active || !box) return;
+
+  const frame = el.stampEditorFrame;
+  if (frame) {
+    frame.style.width = `${box.width}px`;
+    frame.style.height = `${box.height}px`;
+    frame.style.left = `${box.center.x - box.width / 2}px`;
+    frame.style.top = `${box.center.y - box.height / 2}px`;
+    frame.style.transform = `rotate(${box.angle}deg)`;
+  }
+
+  const ratios = stampRatiosFromBox(box, stampEditorView());
+  if (el.stampEditorInfo) {
+    el.stampEditorInfo.textContent = `${Math.round(ratios.widthRatio * 100)}% · ${Math.round(
+      normalizeAngle(ratios.rotation)
+    )}°`;
+  }
+  positionStampToolbar();
+}
+
+/** Keeps the floating confirm/cancel bar just outside the stamp's footprint. */
+function positionStampToolbar() {
+  const editor = stampEditorState;
+  const toolbar = el.stampEditorToolbar;
+  const box = editor.box;
+  if (!toolbar || !box) return;
+  const rect = stampEditorRootRect();
+  const half = rotatedHalfExtents(box);
+  const height = toolbar.offsetHeight || 40;
+  const width = toolbar.offsetWidth || 240;
+
+  let top = box.center.y + half.y + 14;
+  if (rect.height > 0 && top + height > rect.height) {
+    top = Math.max(6, box.center.y - half.y - height - 14);
+  }
+  const minLeft = width / 2 + 6;
+  const maxLeft = Math.max(minLeft, rect.width - width / 2 - 6);
+  toolbar.style.top = `${top}px`;
+  toolbar.style.left = `${Math.min(Math.max(box.center.x, minLeft), maxLeft)}px`;
+}
+
+function beginStampDrag(event, mode, handle = null) {
+  const editor = stampEditorState;
+  if (!editor.active || !editor.box) return;
+  if (event.button !== undefined && event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  editor.drag = {
+    mode,
+    handle,
+    startBox: { ...editor.box, center: { ...editor.box.center } },
+    lastPoint: stampEditorPointer(event),
+  };
+  window.addEventListener("pointermove", onStampPointerMove);
+  window.addEventListener("pointerup", endStampDrag);
+  window.addEventListener("pointercancel", endStampDrag);
+}
+
+function stampDragLimits() {
+  const editor = stampEditorState;
+  const maxWidth = editor.pageWidth * editor.scale;
+  const maxHeight = editor.pageHeight * editor.scale;
+  return {
+    maxWidth,
+    maxHeight,
+    minWidth: Math.max(MIN_STAMP_DISPLAY_SIZE, STAMP_MIN_RATIO * maxWidth),
+    minHeight: Math.max(MIN_STAMP_DISPLAY_SIZE, STAMP_MIN_RATIO * maxHeight),
+  };
+}
+
+function onStampPointerMove(event) {
+  const editor = stampEditorState;
+  const drag = editor.drag;
+  if (!drag) return;
+  event.preventDefault();
+  const point = stampEditorPointer(event);
+  const rect = stampEditorRootRect();
+  let next = editor.box;
+
+  if (drag.mode === "move") {
+    const delta = {
+      x: point.x - drag.lastPoint.x,
+      y: point.y - drag.lastPoint.y,
+    };
+    next = moveStampBox(editor.box, delta);
+    drag.lastPoint = point;
+  } else if (drag.mode === "resize") {
+    next = resizeStampBox(drag.startBox, drag.handle, point, {
+      lockAspect: !event.altKey,
+      ...stampDragLimits(),
+    });
+  } else if (drag.mode === "rotate") {
+    const angle = rotationFromPointer(drag.startBox.center, point);
+    next = {
+      ...drag.startBox,
+      angle: snapRotation(angle, event.shiftKey ? 1 : 5),
+    };
+  } else {
+    return;
+  }
+
+  if (rect.width > 0 && rect.height > 0) {
+    next = constrainStampBox(next, { width: rect.width, height: rect.height });
+  }
+  editor.box = next;
+  renderStampEditor();
+}
+
+function endStampDrag() {
+  stampEditorState.drag = null;
+  window.removeEventListener("pointermove", onStampPointerMove);
+  window.removeEventListener("pointerup", endStampDrag);
+  window.removeEventListener("pointercancel", endStampDrag);
+}
+
+/** Recomputes the display box after a zoom or a repaint. */
+function refreshStampEditor() {
+  const editor = stampEditorState;
+  if (!editor.active || !editor.box) return;
+  const ratios = stampRatiosFromBox(editor.box, stampEditorView());
+  const rect = stampEditorRootRect();
+  editor.scale = stampScaleFromRoot(stampEditorView(), rect);
+  editor.box = stampBoxFromRatios(ratios, stampEditorView());
+  renderStampEditor();
+}
+
+function disposeStampEditor() {
+  const editor = stampEditorState;
+  endStampDrag();
+  revokeStampPreviewUrl();
+  if (el.stampEditorImg) {
+    el.stampEditorImg.src = "";
+    el.stampEditorImg.hidden = true;
+  }
+  const root = el.stampEditor;
+  if (root) {
+    root.hidden = true;
+    if (root.parentElement && root.parentElement !== document.body) {
+      document.body.appendChild(root);
+    }
+  }
+  Object.assign(editor, {
+    active: false,
+    root: null,
+    box: null,
+    drag: null,
+    imageBytes: null,
+    mimeType: "image/png",
+  });
+}
+
+function cancelStampEditor({ silent = false } = {}) {
+  if (!stampEditorState.active) return;
+  disposeStampEditor();
+  if (!silent) setStatus("Image placement cancelled");
+}
+
+async function confirmStampEditor() {
+  const editor = stampEditorState;
+  if (!editor.active || !editor.box || !editor.imageBytes) return;
+
+  const ratios = stampRatiosFromBox(editor.box, stampEditorView());
+  const pageNumber = editor.pageNumber;
+  const imageBytes = editor.imageBytes;
+  const mimeType = editor.mimeType;
+  disposeStampEditor();
+
   await applyStructuralOp(
     "Placing image…",
     (base) =>
       addImageStamp({
         baseBytes: base,
         pageIndex: pageNumber - 1,
-        imageBytes: bytes,
+        imageBytes,
         mimeType,
-        xRatio: mapped.x,
-        yRatio: mapped.y,
-        widthRatio: 0.32,
+        xRatio: ratios.xRatio,
+        yRatio: ratios.yRatio,
+        widthRatio: ratios.widthRatio,
+        heightRatio: ratios.heightRatio,
+        rotation: ratios.rotation,
       }),
     { page: pageNumber, doneMessage: `Image added to page ${pageNumber}` }
   );
+}
+
+/** Wires the overlay's pointer, keyboard and button interactions once. */
+function initStampEditor() {
+  const frame = el.stampEditorFrame;
+  if (frame) {
+    frame.addEventListener("pointerdown", (event) => {
+      if (event.target.closest && event.target.closest(".stamp-handle")) return;
+      beginStampDrag(event, "move");
+    });
+  }
+
+  const handles = document.querySelectorAll("#stamp-editor .stamp-handle");
+  for (const handle of handles) {
+    handle.addEventListener("pointerdown", (event) => {
+      const name = handle.dataset.handle;
+      if (!name) return;
+      beginStampDrag(event, name === "rotate" ? "rotate" : "resize", name);
+    });
+  }
+
+  const rotate = el.stampEditorRotate;
+  if (rotate) {
+    rotate.addEventListener("keydown", (event) => {
+      const editor = stampEditorState;
+      if (!editor.active || !editor.box) return;
+      const step = event.shiftKey ? 1 : 5;
+      let delta = 0;
+      if (event.key === "ArrowLeft" || event.key === "ArrowDown") delta = -step;
+      else if (event.key === "ArrowRight" || event.key === "ArrowUp") delta = step;
+      else return;
+      event.preventDefault();
+      editor.box = {
+        ...editor.box,
+        angle: normalizeAngle(editor.box.angle + delta),
+      };
+      renderStampEditor();
+    });
+  }
+
+  on("stamp-editor-confirm", "click", confirmStampEditor);
+  on("stamp-editor-cancel", "click", cancelStampEditor);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1987,6 +2397,12 @@ function bindUi() {
   el.groupFont = $("group-font");
   el.editorSidebar = $("editor-sidebar");
   el.editorActiveTool = $("editor-active-tool");
+  el.stampEditor = $("stamp-editor");
+  el.stampEditorFrame = $("stamp-editor-frame");
+  el.stampEditorImg = $("stamp-editor-img");
+  el.stampEditorInfo = $("stamp-editor-info");
+  el.stampEditorToolbar = $("stamp-editor-toolbar");
+  el.stampEditorRotate = $("stamp-editor-rotate");
 
   el.sigModal = $("sig-modal");
   el.sigCanvas = $("sig-canvas");
@@ -2109,6 +2525,9 @@ function bindUi() {
     if (event.target === el.choiceModal) resolveChoice(null);
   });
 
+  // Image stamp editor (on-page handles)
+  initStampEditor();
+
   el.viewerContainer.addEventListener("click", handleStampPlacement);
 
   // Drag and drop
@@ -2196,10 +2615,19 @@ function hasTextSelection() {
 
 function handleShortcut(event) {
   if (event.key === "Escape") {
+    if (stampEditorState.active) {
+      cancelStampEditor();
+      return;
+    }
     if (state.pendingStampBytes) cancelImageStamp();
     closeAllMenus();
     if (el.choiceModal && el.choiceModal.classList.contains("open")) resolveChoice(null);
     closeSignatureModal();
+    return;
+  }
+  if (stampEditorState.active && event.key === "Enter") {
+    event.preventDefault();
+    confirmStampEditor();
     return;
   }
   if (!event.ctrlKey) {
@@ -2281,7 +2709,19 @@ function initViewer() {
     updateUi();
   });
   eventBus.on("pagechanging", () => updateUi());
-  eventBus.on("scalechanging", () => updateUi());
+  eventBus.on("scalechanging", () => {
+    updateUi();
+    if (stampEditorState.active) setTimeout(refreshStampEditor, 0);
+  });
+  eventBus.on("pagerendered", (data) => {
+    if (
+      stampEditorState.active &&
+      data &&
+      data.pageNumber === stampEditorState.pageNumber
+    ) {
+      refreshStampEditor();
+    }
+  });
   eventBus.on("annotationeditorstateschanged", () => markDirty(true));
   eventBus.on("updatefindmatchescount", (data) => {
     if (!data || !data.matchesCount) {

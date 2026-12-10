@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { deflateSync } from "node:zlib";
+import { deflateSync, inflateSync } from "node:zlib";
 
 const require = createRequire(import.meta.url);
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -81,6 +81,93 @@ function makePng(width, height) {
 const checks = [];
 function check(name, ok, detail = "") {
   checks.push({ name, ok: Boolean(ok), detail: String(detail) });
+}
+
+/** Decodes every Flate-encoded stream in a PDF into one searchable string. */
+function decodedStreams(bytes) {
+  const raw = Buffer.from(bytes);
+  let text = "";
+  let index = 0;
+  while (index < raw.length) {
+    const start = raw.indexOf("stream", index);
+    if (start < 0) break;
+    let from = start + "stream".length;
+    if (raw[from] === 0x0d) from += 1;
+    if (raw[from] === 0x0a) from += 1;
+    const end = raw.indexOf("endstream", from);
+    if (end < 0) break;
+    const chunk = raw.subarray(from, end);
+    try {
+      text += `${inflateSync(chunk).toString("latin1")}\n`;
+    } catch {
+      text += `${chunk.toString("latin1")}\n`;
+    }
+    index = end + "endstream".length;
+  }
+  return text;
+}
+
+const MATRIX_FLOAT = "-?\\d*\\.?\\d+(?:[eE][-+]?\\d+)?";
+const CM_RE = new RegExp(
+  `(${MATRIX_FLOAT})\\s+(${MATRIX_FLOAT})\\s+(${MATRIX_FLOAT})\\s+(${MATRIX_FLOAT})\\s+(${MATRIX_FLOAT})\\s+(${MATRIX_FLOAT})\\s+cm`,
+  "g"
+);
+
+/** Multiplies two PDF affine matrices ([a b c d e f]). */
+function multiplyMatrix(first, second) {
+  return [
+    first[0] * second[0] + first[2] * second[1],
+    first[1] * second[0] + first[3] * second[1],
+    first[0] * second[2] + first[2] * second[3],
+    first[1] * second[2] + first[3] * second[3],
+    first[0] * second[4] + first[2] * second[5] + first[4],
+    first[1] * second[4] + first[3] * second[5] + first[5],
+  ];
+}
+
+/**
+ * Recovers the axis-aligned footprint of the first image drawn on a page by
+ * replaying the q/cm/Do block of its content stream. This checks what the PDF
+ * will actually paint, not just what the arguments asked for.
+ */
+function stampImageBox(bytes) {
+  const content = decodedStreams(bytes);
+  const doIndex = content.indexOf(" Do");
+  if (doIndex < 0) return null;
+  const blockStart = content.lastIndexOf("q", doIndex);
+  const block = content.slice(blockStart, doIndex);
+  const matrices = [...block.matchAll(CM_RE)].map((match) =>
+    match.slice(1, 7).map(Number)
+  );
+  if (!matrices.length) return null;
+  const combined = matrices.reduce((accumulator, matrix) =>
+    multiplyMatrix(accumulator, matrix)
+  );
+  const corners = [
+    [0, 0],
+    [1, 0],
+    [0, 1],
+    [1, 1],
+  ].map(([x, y]) => ({
+    x: combined[0] * x + combined[2] * y + combined[4],
+    y: combined[1] * x + combined[3] * y + combined[5],
+  }));
+  const xs = corners.map((point) => point.x);
+  const ys = corners.map((point) => point.y);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  return {
+    minX,
+    maxX,
+    minY,
+    maxY,
+    width: maxX - minX,
+    height: maxY - minY,
+    cx: minX + (maxX - minX) / 2,
+    cy: minY + (maxY - minY) / 2,
+  };
 }
 
 async function pageCount(bytes) {
@@ -234,6 +321,59 @@ try {
     stampRejected = /does not exist/i.test(err.message);
   }
   check("addImageStamp rejects out-of-range pages", stampRejected);
+
+  // -------- image stamp geometry (what the PDF actually paints) --------
+  const probePage = (await PDFDocument.load(base, { updateMetadata: false })).getPage(0);
+  const probe = probePage.getSize();
+  for (const rotation of [0, 90, 180, 270]) {
+    const bytes = await ops.addImageStamp({
+      baseBytes: base,
+      pageIndex: 0,
+      imageBytes: png,
+      mimeType: "image/png",
+      xRatio: 0.25,
+      yRatio: 0.75,
+      widthRatio: 0.2,
+      heightRatio: 0.1,
+      rotation,
+    });
+    const box = stampImageBox(bytes);
+    const expectedWidth = probe.width * 0.2;
+    const expectedHeight = probe.height * 0.1;
+    const swap = rotation % 180 !== 0;
+    check(
+      `addImageStamp rotation ${rotation} centres the stamp at the requested point`,
+      Boolean(box) &&
+        Math.abs(box.cx - probe.width * 0.25) < 0.5 &&
+        Math.abs(box.cy - probe.height * 0.25) < 0.5,
+      box ? `centre ${box.cx.toFixed(2)},${box.cy.toFixed(2)}` : "no image block"
+    );
+    check(
+      `addImageStamp rotation ${rotation} keeps the requested size`,
+      Boolean(box) &&
+        Math.abs(box.width - (swap ? expectedHeight : expectedWidth)) < 0.5 &&
+        Math.abs(box.height - (swap ? expectedWidth : expectedHeight)) < 0.5,
+      box ? `size ${box.width.toFixed(2)}x${box.height.toFixed(2)}` : "no image block"
+    );
+  }
+
+  const squareStamp = await ops.addImageStamp({
+    baseBytes: base,
+    pageIndex: 0,
+    imageBytes: png,
+    mimeType: "image/png",
+    xRatio: 0.5,
+    yRatio: 0.5,
+    widthRatio: 0.2,
+  });
+  const squareBox = stampImageBox(squareStamp);
+  check(
+    "addImageStamp derives a square stamp's height from its aspect ratio",
+    Boolean(squareBox) &&
+      Math.abs(squareBox.width - probe.width * 0.2) < 0.5 &&
+      Math.abs(squareBox.height - probe.width * 0.2) < 0.5,
+    squareBox ? `size ${squareBox.width.toFixed(2)}x${squareBox.height.toFixed(2)}` : "no image block"
+  );
 
   // -------- images → PDF --------
   const portraitPng = makePng(200, 320);

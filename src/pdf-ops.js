@@ -6,14 +6,17 @@
 // bundle and then handed back to the viewer for rendering.
 //
 // Coordinate convention for image stamps:
-//   xRatio    0 = left edge, 1 = right edge
-//   yRatio    0 = top edge, 1 = bottom edge (screen order, like a click)
-//   widthRatio is the stamp width as a fraction of the page width
+//   xRatio    centre of the stamp: 0 = left edge, 1 = right edge
+//   yRatio    centre of the stamp: 0 = top edge, 1 = bottom edge (screen order)
+//   widthRatio / heightRatio are fractions of the unrotated page size
+//   rotation  degrees counter-clockwise about the stamp's centre
 import { PDFDocument, degrees } from "./vendor/pdf-lib/pdf-lib.esm.min.js";
+import { clampCenterForRotation } from "./editor-geometry.js";
 
 const MAX_PAGES = 5000;
 const MAX_STAMP_WIDTH_RATIO = 1;
 const MIN_STAMP_WIDTH_RATIO = 0.02;
+const MAX_STAMP_HEIGHT_RATIO = 1;
 const MAX_IMPORT_IMAGES = 200;
 const A4_PORTRAIT = [595.28, 841.89];
 const IMPORT_MARGIN = 24;
@@ -158,6 +161,11 @@ export async function rotatePage(baseBytes, index, delta) {
 /**
  * Draws a raster image (PNG or JPEG bytes) onto one page.
  * Returns new PDF bytes; the page count never changes.
+ *
+ * xRatio/yRatio address the centre of the stamp (yRatio is screen-order, 0 =
+ * top). widthRatio/heightRatio are fractions of the page's unrotated size;
+ * omit heightRatio to derive it from the image's own aspect ratio. rotation is
+ * degrees counter-clockwise about the stamp's centre.
  */
 export async function addImageStamp({
   baseBytes,
@@ -167,7 +175,9 @@ export async function addImageStamp({
   xRatio = 0.5,
   yRatio = 0.5,
   widthRatio = 0.3,
+  heightRatio = null,
   opacity = 1,
+  rotation = 0,
 }) {
   try {
     const doc = await openPdf(baseBytes);
@@ -190,12 +200,36 @@ export async function addImageStamp({
     );
     const drawWidth = width * fraction;
     const naturalRatio = image.height / image.width || 1;
-    const drawHeight = Math.min(drawWidth * naturalRatio, height);
+    // An explicit heightRatio wins (free-form resize); otherwise the natural
+    // aspect ratio decides, capped so a tall image never leaves the page.
+    const drawHeight =
+      heightRatio === null || heightRatio === undefined || !Number.isFinite(Number(heightRatio))
+        ? Math.min(drawWidth * naturalRatio, height)
+        : height *
+          clamp(Number(heightRatio), MIN_STAMP_WIDTH_RATIO, MAX_STAMP_HEIGHT_RATIO);
 
-    const centerX = width * clamp(Number(xRatio), 0, 1);
-    const centerY = height * (1 - clamp(Number(yRatio), 0, 1));
-    const x = clamp(centerX - drawWidth / 2, 0, Math.max(0, width - drawWidth));
-    const y = clamp(centerY - drawHeight / 2, 0, Math.max(0, height - drawHeight));
+    // xRatio/yRatio address the CENTRE of the stamp (yRatio is screen-order:
+    // 0 = top of the page), which is what the on-page overlay manipulates.
+    const requestedCenter = {
+      x: width * clamp(Number(xRatio), 0, 1),
+      y: height * (1 - clamp(Number(yRatio), 0, 1)),
+    };
+    const rot = ((Math.round(Number(rotation) || 0) % 360) + 360) % 360;
+    const center = clampCenterForRotation(
+      requestedCenter,
+      { width: drawWidth, height: drawHeight },
+      rot,
+      { width, height }
+    );
+
+    // pdf-lib rotates the image about its anchor (x, y) — the local origin of
+    // the bitmap — so back off by the rotated half-size to keep the visual
+    // centre on `center`.
+    const radians = (rot * Math.PI) / 180;
+    const cos = Math.cos(radians);
+    const sin = Math.sin(radians);
+    const x = center.x - ((drawWidth / 2) * cos - (drawHeight / 2) * sin);
+    const y = center.y - ((drawWidth / 2) * sin + (drawHeight / 2) * cos);
 
     page.drawImage(image, {
       x,
@@ -203,6 +237,7 @@ export async function addImageStamp({
       width: drawWidth,
       height: drawHeight,
       opacity: clamp(Number(opacity), 0.05, 1),
+      ...(rot !== 0 ? { rotate: degrees(rot) } : {}),
     });
 
     return await doc.save();
