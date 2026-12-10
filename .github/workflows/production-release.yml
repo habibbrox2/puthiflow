@@ -3,44 +3,53 @@ name: PuthiFlow Production Release
 on:
   workflow_dispatch:
     inputs:
-      operation:
-        description: 'Choose release operation'
-        required: true
-        default: prepare
-        type: choice
-        options:
-          - prepare
-          - publish
       bump_type:
-        description: 'Version increment (used only for prepare)'
+        description: 'Semantic version increment'
         required: true
         default: patch
         type: choice
-        options:
-          - patch
-          - minor
-          - major
+        options: [patch, minor, major]
       prerelease:
-        description: 'Mark the resulting GitHub release as a prerelease'
+        description: 'Publish as a GitHub prerelease'
         required: true
         default: false
         type: boolean
 
 permissions:
   contents: write
-  pull-requests: write
 
-# Serialize preparation and publication so they cannot race each other.
 concurrency:
-  group: production-release
+  group: puthiflow-production-release
   cancel-in-progress: false
 
 jobs:
-  prepare:
-    name: Prepare version bump pull request
-    if: github.ref == 'refs/heads/main' && inputs.operation == 'prepare'
+  validate-source:
+    name: Enforce manual main-only entry point
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Reject every source except manual main dispatch
+        env:
+          EVENT_NAME: \${{ github.event_name }}
+          SOURCE_REF: \${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" != "workflow_dispatch" || "$SOURCE_REF" != "refs/heads/main" ]]; then
+            echo "::error::Production releases can only be manually dispatched from main."
+            exit 1
+          fi
+
+  prepare-release:
+    name: Create or resume workflow-controlled release branch and tag
+    needs: validate-source
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      version: \${{ steps.release.outputs.version }}
+      tag: \${{ steps.release.outputs.tag }}
+      branch: \${{ steps.release.outputs.branch }}
+      release_sha: \${{ steps.release.outputs.release_sha }}
+      prerelease: \${{ steps.release.outputs.prerelease }}
     steps:
       - name: Checkout main
         uses: actions/checkout@v4
@@ -53,114 +62,112 @@ jobs:
         with:
           node-version: '24.x'
 
-      - name: Validate repository state
-        run: |
-          set -euo pipefail
-          git pull --ff-only origin main
-          git ls-files --error-unmatch package-lock.json >/dev/null
-
-      - name: Increment package version
-        id: version
+      - name: Prepare immutable release source
+        id: release
+        shell: bash
         env:
-          BUMP_TYPE: ${{ inputs.bump_type }}
+          BUMP_TYPE: \${{ inputs.bump_type }}
+          PRERELEASE: \${{ inputs.prerelease }}
         run: |
           set -euo pipefail
-          npm version "$BUMP_TYPE" --no-git-tag-version
-          VERSION="$(node -p "require('./package.json').version")"
-          TAG="v$VERSION"
-          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
-            echo "::error::Release tag $TAG already exists."
-            exit 1
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-
-      - name: Create or update version bump pull request
-        uses: peter-evans/create-pull-request@v7
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          base: main
-          branch: release/v${{ steps.version.outputs.version }}
-          delete-branch: false
-          commit-message: "chore(release): ${{ steps.version.outputs.tag }}"
-          title: "chore(release): ${{ steps.version.outputs.tag }}"
-          body: |
-            ## Automated production version bump
-
-            - Version: ${{ steps.version.outputs.version }}
-            - Tag to publish after merge: ${{ steps.version.outputs.tag }}
-            - Release channel: ${{ inputs.prerelease && 'prerelease' || 'stable' }}
-
-            This PR updates `package.json` and `package-lock.json`.
-            CI must pass before merging. After merge, run this same workflow with operation=publish.
-
-  tag:
-    name: Validate merged version bump and create or reuse tag
-    if: github.ref == 'refs/heads/main' && inputs.operation == 'publish'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      tag: ${{ steps.version.outputs.tag }}
-      prerelease: ${{ steps.version.outputs.prerelease }}
-    steps:
-      - name: Checkout merged main
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-
-      - name: Read and validate release version
-        id: version
-        env:
-          PRERELEASE: ${{ inputs.prerelease }}
-        run: |
-          set -euo pipefail
-          VERSION="$(node -p "require('./package.json').version")"
-          TAG="v$VERSION"
-          if ! git log -1 --pretty=%s | grep -Fxq "chore(release): $TAG"; then
-            echo "::error::Latest main commit is not the expected version bump (chore(release): $TAG)."
+          git fetch --no-tags origin main
+          MAIN_SHA="$(git rev-parse origin/main)"
+          CHECKED_OUT_SHA="$(git rev-parse HEAD)"
+          if [[ "$MAIN_SHA" != "$CHECKED_OUT_SHA" ]]; then
+            echo "::error::The checked-out main commit is not the current origin/main."
             exit 1
           fi
 
-          RELEASE_BRANCH="release/v$VERSION"
-          if ! git ls-remote --exit-code --heads origin "refs/heads/$RELEASE_BRANCH" >/dev/null 2>&1; then
-            echo "::error::Expected recovery branch $RELEASE_BRANCH is missing. Keep it until the release is published."
-            exit 1
-          fi
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
-            git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
-            TAG_COMMIT="$(git rev-parse "$TAG^{commit}")"
-            MAIN_COMMIT="$(git rev-parse HEAD)"
-            if [ "$TAG_COMMIT" != "$MAIN_COMMIT" ]; then
-              echo "::error::Existing tag $TAG points to $TAG_COMMIT, not current main commit $MAIN_COMMIT."
+          CURRENT_VERSION="$(node -p "require('./package.json').version")"
+          LATEST_STABLE_TAG="$(
+            git tag --list 'v*' |
+              grep -E '^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$' |
+              sort -V |
+              tail -n 1 || true
+          )"
+          if [[ -n "$LATEST_STABLE_TAG" ]]; then
+            TAG_VERSION="\${LATEST_STABLE_TAG#v}"
+            if [[ "$CURRENT_VERSION" != "$TAG_VERSION" ]]; then
+              echo "::error::package.json version ($CURRENT_VERSION) differs from latest stable tag ($LATEST_STABLE_TAG). Reconcile version drift before releasing."
               exit 1
             fi
-            echo "Reusing existing verified tag $TAG for retry."
+          fi
+
+          # Calculate the next version using npm, then restore the main worktree.
+          npm version "$BUMP_TYPE" --no-git-tag-version
+          VERSION="$(node -p "require('./package.json').version")"
+          git checkout -- package.json package-lock.json
+          TAG="v$VERSION"
+          RELEASE_BRANCH="release/v$VERSION"
+
+          if git ls-remote --exit-code --heads origin "refs/heads/$RELEASE_BRANCH" >/dev/null 2>&1; then
+            git fetch origin "refs/heads/$RELEASE_BRANCH:refs/remotes/origin/$RELEASE_BRANCH"
+            RELEASE_SHA="$(git rev-parse "refs/remotes/origin/$RELEASE_BRANCH")"
+            PARENT_SHA="$(git rev-parse "$RELEASE_SHA^")"
+            SUBJECT="$(git show -s --format=%s "$RELEASE_SHA")"
+            BRANCH_VERSION="$(git show "$RELEASE_SHA:package.json" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(JSON.parse(s).version))")"
+            if [[ "$PARENT_SHA" != "$MAIN_SHA" || "$SUBJECT" != "chore(release): $TAG" || "$BRANCH_VERSION" != "$VERSION" ]]; then
+              echo "::error::Existing $RELEASE_BRANCH does not match current main and expected release metadata. Refusing to overwrite it."
+              exit 1
+            fi
+            echo "Reusing verified recovery branch $RELEASE_BRANCH at $RELEASE_SHA."
           else
-            git tag -a "$TAG" -m "PuthiFlow $TAG"
+            git checkout -b "$RELEASE_BRANCH" "$MAIN_SHA"
+            npm version "$BUMP_TYPE" --no-git-tag-version
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package.json package-lock.json
+            git commit -m "chore(release): $TAG"
+            RELEASE_SHA="$(git rev-parse HEAD)"
+            git push origin "HEAD:refs/heads/$RELEASE_BRANCH"
+          fi
+
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            git fetch origin "refs/tags/$TAG:refs/tags/$TAG"
+            EXISTING_TAG_SHA="$(git rev-parse "$TAG^{commit}")"
+            if [[ "$EXISTING_TAG_SHA" != "$RELEASE_SHA" ]]; then
+              echo "::error::Tag $TAG already exists but points to a different commit."
+              exit 1
+            fi
+            echo "Reusing verified tag $TAG."
+          else
+            git tag -a "$TAG" "$RELEASE_SHA" -m "PuthiFlow $TAG"
             git push origin "$TAG"
           fi
 
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "branch=$RELEASE_BRANCH" >> "$GITHUB_OUTPUT"
+          echo "release_sha=$RELEASE_SHA" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
 
+          {
+            echo "### Release source prepared"
+            echo "- Version: $VERSION"
+            echo "- Tag: $TAG"
+            echo "- Branch: $RELEASE_BRANCH"
+            echo "- Commit: $RELEASE_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   build-portable:
-    name: Build Windows Portable
-    needs: tag
-    if: inputs.operation == 'publish'
+    name: Build Windows portable ZIP
+    needs: prepare-release
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout release tag
+      - name: Checkout exact release commit
         uses: actions/checkout@v4
         with:
-          ref: ${{ needs.tag.outputs.tag }}
+          ref: \${{ needs.prepare-release.outputs.release_sha }}
+
+      - name: Verify checked-out release source
+        shell: pwsh
+        env:
+          EXPECTED_SHA: \${{ needs.prepare-release.outputs.release_sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse HEAD).Trim()
+          if ($actual -ne $env:EXPECTED_SHA) { throw "Release source mismatch: $actual" }
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -179,12 +186,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $source = 'dist/PuthiFlow-win32-x64'
-          if (-not (Test-Path "$source/PuthiFlow.exe")) {
-            throw 'Portable executable was not produced.'
-          }
+          if (-not (Test-Path "$source/PuthiFlow.exe")) { throw 'Portable executable was not produced.' }
           Compress-Archive -Path "$source/*" -DestinationPath 'PuthiFlow-Portable-Windows-x64.zip' -CompressionLevel Optimal
 
-      - name: Upload portable release artifact
+      - name: Upload portable artifact
         uses: actions/upload-artifact@v4
         with:
           name: puthiflow-portable
@@ -193,16 +198,24 @@ jobs:
           retention-days: 7
 
   build-installer:
-    name: Build Windows NSIS Installer
-    needs: tag
-    if: inputs.operation == 'publish'
+    name: Build Windows NSIS installer and updater metadata
+    needs: prepare-release
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - name: Checkout release tag
+      - name: Checkout exact release commit
         uses: actions/checkout@v4
         with:
-          ref: ${{ needs.tag.outputs.tag }}
+          ref: \${{ needs.prepare-release.outputs.release_sha }}
+
+      - name: Verify checked-out release source
+        shell: pwsh
+        env:
+          EXPECTED_SHA: \${{ needs.prepare-release.outputs.release_sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse HEAD).Trim()
+          if ($actual -ne $env:EXPECTED_SHA) { throw "Release source mismatch: $actual" }
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -213,33 +226,35 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build and publish draft NSIS update artifacts
-        run: npx electron-builder --win --x64 --publish always --config.win.signAndEditExecutable=false
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build unsigned NSIS installer
+        run: npx electron-builder --win --x64 --publish never --config.win.signAndEditExecutable=false
 
-      - name: Verify installer output
+      - name: Verify installer and updater metadata
         shell: pwsh
+        env:
+          EXPECTED_VERSION: \${{ needs.prepare-release.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $installer = Get-ChildItem 'installer/PuthiFlow-Setup-*.exe' -File
-          if (-not $installer) { throw 'NSIS installer was not produced.' }
+          $installers = @(Get-ChildItem 'installer/PuthiFlow-Setup-*.exe' -File)
+          if ($installers.Count -ne 1) { throw "Expected exactly one NSIS installer; found $($installers.Count)." }
+          $installer = $installers[0]
+          $manifestPath = 'installer/latest.yml'
+          if (-not (Test-Path $manifestPath)) { throw 'latest.yml was not produced.' }
+          $manifest = Get-Content $manifestPath -Raw
+          if ($manifest -notmatch "(?m)^version:\\s*$([regex]::Escape($env:EXPECTED_VERSION))\\s*$") {
+            throw 'latest.yml version does not match the release version.'
+          }
+          if ($manifest -notmatch "(?m)^path:\\s*$([regex]::Escape($installer.Name))\\s*$") {
+            throw 'latest.yml installer path does not match the generated installer.'
+          }
+          $blockmap = "$($installer.FullName).blockmap"
+          if (-not (Test-Path $blockmap)) { throw 'NSIS blockmap is missing.' }
+          if ((Get-Item $installer.FullName).Length -le 0) { throw 'NSIS installer is empty.' }
+          if ((Get-Item $manifestPath).Length -le 0) { throw 'latest.yml is empty.' }
           Get-FileHash $installer.FullName -Algorithm SHA256
+          Get-Item $manifestPath, $blockmap | Select-Object Name, Length
 
-          # electron-updater's Windows provider requires latest.yml. NSIS
-          # blockmaps enable differential updates; fail closed if metadata
-          # generation regresses so we never publish a broken update channel.
-          if (-not (Test-Path 'installer/latest.yml')) {
-            throw 'electron-builder did not produce installer/latest.yml.'
-          }
-          $blockmaps = @(Get-ChildItem 'installer/*.blockmap' -File)
-          if ($blockmaps.Count -eq 0) {
-            throw 'electron-builder did not produce an NSIS .blockmap file.'
-          }
-          Get-Content 'installer/latest.yml' | Write-Output
-          Get-ChildItem 'installer/*.blockmap' -File | Select-Object Name, Length
-
-      - name: Upload installer and auto-update metadata
+      - name: Upload installer and updater metadata
         uses: actions/upload-artifact@v4
         with:
           name: puthiflow-installer
@@ -251,11 +266,10 @@ jobs:
           retention-days: 7
 
   publish:
-    name: Publish GitHub Production Release
-    needs: [tag, build-portable, build-installer]
-    if: inputs.operation == 'publish'
+    name: Publish and verify GitHub Release
+    needs: [prepare-release, build-portable, build-installer]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Download portable artifact
         uses: actions/download-artifact@v4
@@ -269,124 +283,109 @@ jobs:
           name: puthiflow-installer
           path: release-assets
 
-      - name: Verify auto-update release metadata
+      - name: Validate release asset set and generate checksums
         working-directory: release-assets
+        env:
+          EXPECTED_VERSION: \${{ needs.prepare-release.outputs.version }}
         run: |
           set -euo pipefail
-          test -s latest.yml || { echo "::error::latest.yml is required for Windows auto-updates."; exit 1; }
-          compgen -G '*.blockmap' >/dev/null || { echo "::error::At least one NSIS .blockmap is required."; exit 1; }
-          grep -Eq '^version: ' latest.yml || { echo "::error::latest.yml has no version field."; exit 1; }
-          grep -Eq '^path: ' latest.yml || { echo "::error::latest.yml has no installer path."; exit 1; }
+          test -s "PuthiFlow-Setup-$EXPECTED_VERSION.exe"
+          test -s "PuthiFlow-Setup-$EXPECTED_VERSION.exe.blockmap"
+          test -s latest.yml
+          test -s PuthiFlow-Portable-Windows-x64.zip
+          grep -Eq "^version: ['\\"]?$EXPECTED_VERSION" latest.yml
+          grep -Eq "^path: ['\\"]?PuthiFlow-Setup-$EXPECTED_VERSION\\.exe" latest.yml
+          sha256sum PuthiFlow-Setup-*.exe PuthiFlow-Setup-*.exe.blockmap latest.yml PuthiFlow-Portable-Windows-x64.zip > SHA256SUMS.txt
+          test -s SHA256SUMS.txt
 
-      - name: Generate SHA-256 checksums
-        working-directory: release-assets
-        run: sha256sum * > SHA256SUMS.txt
-
-      - name: Verify existing release state (idempotent retry)
-        uses: actions/github-script@v7
-        env:
-          RELEASE_TAG: ${{ needs.tag.outputs.tag }}
-        with:
-          script: |
-            const tag = process.env.RELEASE_TAG;
-            try {
-              const response = await github.rest.repos.getReleaseByTag({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                tag
-              });
-              if (response.data.tag_name !== tag) {
-                throw new Error(`Release lookup returned an unexpected tag for ${tag}.`);
-              }
-              core.info(`Release ${tag} already exists (draft=${response.data.draft}). The final publish action will promote/update it rather than create a duplicate.`);
-            } catch (error) {
-              if (error.status === 404) {
-                core.info(`No release exists for ${tag}; a new release will be created.`);
-              } else {
-                throw error;
-              }
-            }
-
-      - name: Publish GitHub Production Release
+      - name: Publish or update the exact-tag GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.tag.outputs.tag }}
-          name: PuthiFlow ${{ needs.tag.outputs.tag }}
-          # electron-builder has already uploaded the installer, latest.yml and
-          # blockmaps to the draft release. Upload only the remaining assets.
-          files: |
-            release-assets/PuthiFlow-Portable-Windows-x64.zip
-            release-assets/SHA256SUMS.txt
+          tag_name: \${{ needs.prepare-release.outputs.tag }}
+          target_commitish: \${{ needs.prepare-release.outputs.release_sha }}
+          name: PuthiFlow \${{ needs.prepare-release.outputs.tag }}
+          files: release-assets/*
+          overwrite_files: true
           generate_release_notes: true
           draft: false
-          prerelease: ${{ needs.tag.outputs.prerelease }}
+          prerelease: \${{ needs.prepare-release.outputs.prerelease }}
+          make_latest: \${{ needs.prepare-release.outputs.prerelease == 'true' && 'false' || 'true' }}
           fail_on_unmatched_files: true
-          make_latest: ${{ needs.tag.outputs.prerelease == 'true' && 'false' || 'true' }}
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
 
-      - name: Verify published release assets
+      - name: Verify published release and tag target
         uses: actions/github-script@v7
         env:
-          RELEASE_TAG: ${{ needs.tag.outputs.tag }}
+          RELEASE_TAG: \${{ needs.prepare-release.outputs.tag }}
+          RELEASE_SHA: \${{ needs.prepare-release.outputs.release_sha }}
+          EXPECTED_VERSION: \${{ needs.prepare-release.outputs.version }}
+          EXPECTED_PRERELEASE: \${{ needs.prepare-release.outputs.prerelease }}
         with:
           script: |
             const tag = process.env.RELEASE_TAG;
+            const expectedSha = process.env.RELEASE_SHA;
             const { data: release } = await github.rest.repos.getReleaseByTag({
               owner: context.repo.owner,
               repo: context.repo.repo,
               tag
             });
-            if (release.draft) throw new Error(`Release ${tag} is still a draft.`);
-            const names = new Set(release.assets.map((asset) => asset.name));
+            if (release.tag_name !== tag || release.draft) {
+              throw new Error("Release is missing, mismatched, or still a draft: " + tag);
+            }
+            if (release.prerelease !== (process.env.EXPECTED_PRERELEASE === "true")) {
+              throw new Error("Published release prerelease flag does not match dispatch input.");
+            }
+
+            const { data: ref } = await github.rest.git.getRef({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: "tags/" + tag
+            });
+            let target = ref.object;
+            if (target.type === "tag") {
+              const { data: annotated } = await github.rest.git.getTag({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                tag_sha: target.sha
+              });
+              target = annotated.object;
+            }
+            if (target.sha !== expectedSha) {
+              throw new Error("Tag " + tag + " points to " + target.sha + ", expected " + expectedSha);
+            }
+
+            const assets = new Map(release.assets.map(asset => [asset.name, asset]));
             const required = [
+              "PuthiFlow-Setup-" + process.env.EXPECTED_VERSION + ".exe",
+              "PuthiFlow-Setup-" + process.env.EXPECTED_VERSION + ".exe.blockmap",
               "latest.yml",
               "PuthiFlow-Portable-Windows-x64.zip",
               "SHA256SUMS.txt"
             ];
             for (const name of required) {
-              if (!names.has(name)) throw new Error(`Published release is missing required asset: ${name}`);
+              const asset = assets.get(name);
+              if (!asset || asset.state !== "uploaded" || asset.size <= 0) {
+                throw new Error("Missing, empty, or unuploaded release asset: " + name);
+              }
             }
-            if (![...names].some((name) => name.endsWith(".exe"))) {
-              throw new Error("Published release is missing the NSIS installer.");
-            }
-            if (![...names].some((name) => name.endsWith(".blockmap"))) {
-              throw new Error("Published release is missing the NSIS blockmap.");
-            }
-            core.info(`Verified all required update and download assets for ${tag}.`);
+            core.info("Verified release tag, installer, updater metadata, blockmap, portable ZIP, and checksums.");
 
-      - name: Delete and verify version-specific release branch
+      - name: Delete only the completed temporary release branch
         uses: actions/github-script@v7
+        env:
+          RELEASE_BRANCH: \${{ needs.prepare-release.outputs.branch }}
         with:
           script: |
-            const branch = `release/v${{ needs.tag.outputs.version }}`;
-            const ref = `heads/${branch}`;
+            const branch = process.env.RELEASE_BRANCH;
             const owner = context.repo.owner;
             const repo = context.repo.repo;
-
+            const ref = "heads/" + branch;
+            await github.rest.git.deleteRef({ owner, repo, ref });
             try {
               await github.rest.git.getRef({ owner, repo, ref });
-            } catch (error) {
-              if (error.status === 404) {
-                core.info(`Temporary release branch ${branch} was already absent; cleanup is complete.`);
-                return;
-              }
-              throw error;
-            }
-
-            try {
-              await github.rest.git.deleteRef({ owner, repo, ref });
+              throw new Error("Cleanup verification failed: " + branch + " still exists.");
             } catch (error) {
               if (error.status !== 404) throw error;
             }
-
-            try {
-              await github.rest.git.getRef({ owner, repo, ref });
-              throw new Error(`Cleanup verification failed: ${branch} still exists.`);
-            } catch (error) {
-              if (error.status === 404) {
-                core.info(`Verified that only temporary release branch ${branch} was deleted.`);
-              } else {
-                throw error;
-              }
-            }
+            core.info("Verified deletion of temporary release branch " + branch + "; tag and published release remain intact.");
