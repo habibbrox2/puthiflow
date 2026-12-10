@@ -161,8 +161,8 @@ function setWorkspaceMode(mode) {
     }
   }
 
-  // Toggle editor-only groups.
-  const editorGroups = [el.groupEditorTools, el.groupFont];
+  // Toggle editor-only groups / right sidebar.
+  const editorGroups = [el.editorSidebar, el.groupEditorTools, el.groupFont];
   for (const node of editorGroups) {
     if (node) node.hidden = !editing;
   }
@@ -412,6 +412,18 @@ function setActiveTool(tool) {
   for (const [name, node] of tools) {
     if (node) node.classList.toggle("active", name === tool);
   }
+  const labels = {
+    select: "Select / Move",
+    text: "Text",
+    draw: "Draw",
+    highlight: "Highlight",
+    underline: "Underline",
+    strikeout: "Strike out (marked)",
+    freetext: "Sticky note",
+    signature: "Signature",
+    image: "Place image",
+  };
+  if (el.editorActiveTool) el.editorActiveTool.textContent = labels[tool] || tool;
 }
 
 function setEditorMode(mode) {
@@ -1973,6 +1985,8 @@ function bindUi() {
   el.modeIndicator = $("mode-indicator");
   el.groupEditorTools = $("group-editor-tools");
   el.groupFont = $("group-font");
+  el.editorSidebar = $("editor-sidebar");
+  el.editorActiveTool = $("editor-active-tool");
 
   el.sigModal = $("sig-modal");
   el.sigCanvas = $("sig-canvas");
