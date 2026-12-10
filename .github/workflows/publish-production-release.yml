@@ -1,9 +1,13 @@
 name: Publish Production Release
 
 on:
-  pull_request:
-    types: [closed]
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: 'Mark this release as a prerelease'
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -15,7 +19,7 @@ concurrency:
 jobs:
   tag:
     name: Create release tag from merged version bump
-    if: github.event.pull_request.merged == true && github.event.pull_request.head.ref == 'release/version-bump'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -32,7 +36,7 @@ jobs:
       - name: Read and validate release version
         id: version
         env:
-          PR_BODY: ${{ github.event.pull_request.body }}
+          PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
           VERSION="$(node -p "require('./package.json').version")"
@@ -42,13 +46,8 @@ jobs:
             exit 1
           fi
           if ! git log -1 --pretty=%s | grep -q "chore(release): $TAG"; then
-            echo "::error::Latest main commit is not the expected version bump."
+            echo "::error::Latest main commit is not the expected version bump ($TAG)."
             exit 1
-          fi
-          if [[ "$PR_BODY" == *"Release channel: prerelease"* ]]; then
-            PRERELEASE=true
-          else
-            PRERELEASE=false
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
