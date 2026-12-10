@@ -510,6 +510,28 @@ handleIpc("puthiflow:save-pdf", async (event, payload) => {
   return { canceled: false, filePath: target };
 });
 
+handleIpc("puthiflow:save-json", async (event, payload) => {
+  const { defaultPath, text } = payload || {};
+  if (typeof text !== "string" || text.length === 0) {
+    throw new Error("No form data supplied.");
+  }
+  if (text.length > 5 * 1024 * 1024) {
+    throw new Error("Form data is too large to export.");
+  }
+  const result = await dialog.showSaveDialog(mainWindow || undefined, {
+    title: "Export form data",
+    defaultPath:
+      typeof defaultPath === "string" && defaultPath
+        ? defaultPath
+        : "form-data.json",
+    filters: [{ name: "JSON Files", extensions: ["json"] }],
+  });
+  if (result.canceled || !result.filePath) return { canceled: true };
+  const target = /\.json$/i.test(result.filePath) ? result.filePath : `${result.filePath}.json`;
+  fs.writeFileSync(target, text, "utf8");
+  return { canceled: false, filePath: target };
+});
+
 // The renderer pulls the OS-supplied launch once its listeners exist, which
 // removes the ready-to-show / module-load race that silently dropped the file.
 handleIpc("puthiflow:get-pending-file", async () => {

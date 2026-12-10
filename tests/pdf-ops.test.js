@@ -89,6 +89,19 @@ describe("structural operations (real pdf-lib runner)", () => {
     const names = report.checks.map((check) => check.name).join("\n");
     expect(names).toMatch(/deletePage refuses to delete the only page/);
   });
+
+  test("detects, exports and flattens interactive form fields", () => {
+    const names = report.checks.map((check) => check.name).join("\n");
+    expect(names).toMatch(/readFormFields finds every field/);
+    expect(names).toMatch(/readFormFields classifies field types/);
+    expect(names).toMatch(/readFormFields reads pre-filled values/);
+    expect(names).toMatch(/readFormFields maps fields to their pages/);
+    expect(names).toMatch(/readFormFields exports name\/value pairs/);
+    expect(names).toMatch(/readFormFields reports no fields for a plain PDF/);
+    expect(names).toMatch(/flattenForm removes every interactive field/);
+    expect(names).toMatch(/flattenForm paints the field values into the page/);
+    expect(names).toMatch(/flattenForm rejects a PDF without form fields/);
+  });
 });
 
 describe("vendored pdf-lib bundle", () => {

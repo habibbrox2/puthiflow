@@ -12,6 +12,11 @@
 //   rotation  degrees counter-clockwise about the stamp's centre
 import { PDFDocument, degrees } from "./vendor/pdf-lib/pdf-lib.esm.min.js";
 import { clampCenterForRotation } from "./editor-geometry.js";
+import {
+  describeFormFields,
+  formDataFromFields,
+  hasFillableFields,
+} from "./form-fields.js";
 
 const MAX_PAGES = 5000;
 const MAX_STAMP_WIDTH_RATIO = 1;
@@ -310,3 +315,49 @@ export const PDF_OPERATION_LIMITS = {
   MIN_STAMP_WIDTH_RATIO,
   MAX_STAMP_WIDTH_RATIO,
 };
+
+/* ------------------------------------------------------------------ */
+/* Interactive forms                                                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Lists every AcroForm field with its type, current value, page and rectangle.
+ *
+ * @param {Uint8Array|ArrayBuffer} bytes
+ * @returns {Promise<{fields: Array<object>, json: Record<string, unknown>}>}
+ */
+export async function readFormFields(bytes) {
+  try {
+    const doc = await openPdf(bytes);
+    const form = doc.getForm();
+    const fields = describeFormFields(form, doc.getPages());
+    return { fields, json: formDataFromFields(fields) };
+  } catch (err) {
+    throw describeError(err);
+  }
+}
+
+/**
+ * Bakes every filled field into the page content and removes the interactive
+ * form, so the document can no longer be edited field-by-field.
+ *
+ * @param {Uint8Array|ArrayBuffer} bytes
+ * @returns {Promise<Uint8Array>}
+ */
+export async function flattenForm(bytes) {
+  try {
+    const doc = await openPdf(bytes);
+    const form = doc.getForm();
+    const fields = describeFormFields(form, doc.getPages());
+    if (!fields.length) {
+      throw new Error("This PDF has no form fields to flatten.");
+    }
+    if (!hasFillableFields(fields)) {
+      throw new Error("This PDF only has buttons or signatures; there is nothing to flatten.");
+    }
+    form.flatten();
+    return await doc.save();
+  } catch (err) {
+    throw describeError(err);
+  }
+}
