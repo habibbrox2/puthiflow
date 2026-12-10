@@ -85,3 +85,52 @@ jobs:
           node scripts/pdf-verify.mjs
           node scripts/pdf-ops-verify.mjs
 
+  windows-updater-build:
+    name: Windows Auto-Update Artifact Smoke Test
+    needs: preflight
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build unsigned NSIS installer and update metadata
+        run: npx electron-builder --win --x64 --publish never --config.win.signAndEditExecutable=false
+
+      - name: Verify Windows auto-update artifacts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $output = 'installer'
+          $installer = Get-ChildItem "$output/PuthiFlow-Setup-*.exe" -File
+          if (-not $installer) { throw 'NSIS installer was not produced.' }
+          $manifest = Join-Path $output 'latest.yml'
+          if (-not (Test-Path $manifest)) { throw 'latest.yml was not produced.' }
+          $yaml = Get-Content $manifest -Raw
+          if ($yaml -notmatch '(?m)^version: ') { throw 'latest.yml has no version.' }
+          if ($yaml -notmatch '(?m)^path: ') { throw 'latest.yml has no installer path.' }
+          $blockmaps = @(Get-ChildItem "$output/*.blockmap" -File)
+          if ($blockmaps.Count -eq 0) { throw 'NSIS .blockmap was not produced.' }
+          Get-FileHash $installer.FullName -Algorithm SHA256
+          Get-Item $manifest | Select-Object Name, Length
+          $blockmaps | Select-Object Name, Length
+
+      - name: Upload Windows updater smoke artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: puthiflow-windows-updater-smoke
+          path: |
+            installer/PuthiFlow-Setup-*.exe
+            installer/latest.yml
+            installer/*.blockmap
+          if-no-files-found: error
+          retention-days: 7
