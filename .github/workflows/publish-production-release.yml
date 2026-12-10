@@ -41,18 +41,34 @@ jobs:
           set -euo pipefail
           VERSION="$(node -p "require('./package.json').version")"
           TAG="v$VERSION"
-          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
-            echo "::error::Release tag $TAG already exists."
+          if ! git log -1 --pretty=%s | grep -Fxq "chore(release): $TAG"; then
+            echo "::error::Latest main commit is not the expected version bump (chore(release): $TAG)."
             exit 1
           fi
-          if ! git log -1 --pretty=%s | grep -q "chore(release): $TAG"; then
-            echo "::error::Latest main commit is not the expected version bump ($TAG)."
+
+          RELEASE_BRANCH="release/v$VERSION"
+          if ! git ls-remote --exit-code --heads origin "refs/heads/$RELEASE_BRANCH" >/dev/null 2>&1; then
+            echo "::error::Expected recovery branch $RELEASE_BRANCH is missing. Keep it until the release is published."
             exit 1
           fi
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG" -m "PuthiFlow $TAG"
-          git push origin "$TAG"
+
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+            TAG_COMMIT="$(git rev-parse "$TAG^{commit}")"
+            MAIN_COMMIT="$(git rev-parse HEAD)"
+            if [ "$TAG_COMMIT" != "$MAIN_COMMIT" ]; then
+              echo "::error::Existing tag $TAG points to $TAG_COMMIT, not current main commit $MAIN_COMMIT."
+              exit 1
+            fi
+            echo "Reusing existing verified tag $TAG for retry."
+          else
+            git tag -a "$TAG" -m "PuthiFlow $TAG"
+            git push origin "$TAG"
+          fi
+
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
