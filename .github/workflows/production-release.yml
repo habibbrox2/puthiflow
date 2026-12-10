@@ -95,30 +95,46 @@ jobs:
               sort -V |
               tail -n 1 || true
           )"
+          BASE_VERSION="$CURRENT_VERSION"
           if [[ -n "$LATEST_STABLE_TAG" ]]; then
-            TAG_VERSION="\${LATEST_STABLE_TAG#v}"
-            if [[ "$CURRENT_VERSION" != "$TAG_VERSION" ]]; then
-              echo "::error::package.json version ($CURRENT_VERSION) differs from latest stable tag ($LATEST_STABLE_TAG). Reconcile version drift before releasing."
+            TAG_VERSION="${LATEST_STABLE_TAG#v}"
+            HIGHEST_VERSION="$(printf '%s\n' "$CURRENT_VERSION" "$TAG_VERSION" | sort -V | tail -n 1)"
+            if [[ "$HIGHEST_VERSION" != "$TAG_VERSION" ]]; then
+              echo "::error::package.json version ($CURRENT_VERSION) is ahead of latest stable tag ($LATEST_STABLE_TAG). Reconcile version drift before releasing."
               exit 1
             fi
+            BASE_VERSION="$TAG_VERSION"
           fi
 
-          # Calculate the next version using npm, then restore the main worktree.
-          npm version "$BUMP_TYPE" --no-git-tag-version
-          VERSION="$(node -p "require('./package.json').version")"
-          git checkout -- package.json package-lock.json
-          TAG="v$VERSION"
-          RELEASE_BRANCH="release/v$VERSION"
+          calculate_next_version() {
+            npm version "$BASE_VERSION" --no-git-tag-version >/dev/null
+            npm version "$BUMP_TYPE" --no-git-tag-version >/dev/null
+            local next_version
+            next_version="$(node -p "require('./package.json').version")"
+            git checkout -- package.json package-lock.json
+            printf '%s' "$next_version"
+          }
+
+          mapfile -t EXISTING_RELEASE_BRANCHES < <(
+            git ls-remote --heads origin 'refs/heads/release/v*' |
+              awk '{ sub("refs/heads/", "", $2); print $2 }'
+          )
+          if [[ "${#EXISTING_RELEASE_BRANCHES[@]}" -gt 1 ]]; then
+            echo "::error::More than one versioned release branch exists. Resolve the release state manually; refusing to guess."
+            exit 1
+          fi
 
           TAG_EXISTS=false
           EXISTING_TAG_SHA=""
-          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
-            TAG_EXISTS=true
-            git fetch origin "refs/tags/$TAG:refs/tags/$TAG"
-            EXISTING_TAG_SHA="$(git rev-parse "$TAG^{commit}")"
-          fi
+          if [[ "${#EXISTING_RELEASE_BRANCHES[@]}" -eq 1 ]]; then
+            RELEASE_BRANCH="${EXISTING_RELEASE_BRANCHES[0]}"
+            VERSION="${RELEASE_BRANCH#release/v}"
+            if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              echo "::error::Existing release branch has an invalid SemVer name: $RELEASE_BRANCH"
+              exit 1
+            fi
+            TAG="v$VERSION"
 
-          if git ls-remote --exit-code --heads origin "refs/heads/$RELEASE_BRANCH" >/dev/null 2>&1; then
             git fetch origin "refs/heads/$RELEASE_BRANCH:refs/remotes/origin/$RELEASE_BRANCH"
             RELEASE_SHA="$(git rev-parse "refs/remotes/origin/$RELEASE_BRANCH")"
             PARENT_SHA="$(git rev-parse "$RELEASE_SHA^")"
@@ -126,39 +142,63 @@ jobs:
             BRANCH_VERSION="$(git show "$RELEASE_SHA:package.json" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(JSON.parse(s).version))")"
 
             if [[ "$SUBJECT" != "chore(release): $TAG" || "$BRANCH_VERSION" != "$VERSION" ]] || ! git merge-base --is-ancestor "$PARENT_SHA" "$MAIN_SHA"; then
-              echo "::error::Existing $RELEASE_BRANCH has unexpected release metadata or is not based on current main history. Refusing to overwrite it."
+              echo "::error::Existing $RELEASE_BRANCH has unexpected metadata or is not based on current main history. Refusing to overwrite it."
               exit 1
             fi
 
-            if [[ "$TAG_EXISTS" == "true" ]]; then
-              if [[ "$EXISTING_TAG_SHA" != "$RELEASE_SHA" ]]; then
-                echo "::error::Tag $TAG exists but does not point to the existing recovery branch commit."
+            if [[ -n "$LATEST_STABLE_TAG" ]]; then
+              HIGHEST_VERSION="$(printf '%s\n' "$VERSION" "$TAG_VERSION" | sort -V | tail -n 1)"
+              if [[ "$HIGHEST_VERSION" != "$VERSION" ]]; then
+                echo "::error::Recovery branch $RELEASE_BRANCH is older than the latest stable tag $LATEST_STABLE_TAG."
                 exit 1
               fi
-              echo "Resuming tagged release $TAG from verified recovery branch $RELEASE_BRANCH."
-            elif [[ "$PARENT_SHA" != "$MAIN_SHA" ]]; then
-              # The untagged branch was created from an older main commit.
-              # Recreate it from current main so the release includes all merged changes.
-              echo "Replacing stale, untagged recovery branch from an older main commit."
-              git push origin --delete "$RELEASE_BRANCH"
-              git checkout -b "$RELEASE_BRANCH" "$MAIN_SHA"
-              npm version "$BUMP_TYPE" --no-git-tag-version
-              git config user.name "github-actions[bot]"
-              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-              git add package.json package-lock.json
-              git commit -m "chore(release): $TAG"
-              RELEASE_SHA="$(git rev-parse HEAD)"
-              git push origin "HEAD:refs/heads/$RELEASE_BRANCH"
+            fi
+
+            if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+              TAG_EXISTS=true
+              git fetch origin "refs/tags/$TAG:refs/tags/$TAG"
+              EXISTING_TAG_SHA="$(git rev-parse "$TAG^{commit}")"
+              if [[ "$EXISTING_TAG_SHA" != "$RELEASE_SHA" ]]; then
+                echo "::error::Tag $TAG exists but does not point to the recovery branch commit."
+                exit 1
+              fi
+              echo "Resuming the exact tagged release $TAG."
             else
-              echo "Reusing verified release branch $RELEASE_BRANCH at $RELEASE_SHA."
+              EXPECTED_VERSION="$(calculate_next_version)"
+              if [[ "$VERSION" != "$EXPECTED_VERSION" ]]; then
+                echo "::error::Untagged recovery branch $RELEASE_BRANCH is not the next version ($EXPECTED_VERSION)."
+                exit 1
+              fi
+
+              if [[ "$PARENT_SHA" != "$MAIN_SHA" ]]; then
+                # Recreate only an untagged, validated branch whose base is an
+                # ancestor of current main. This brings newly merged main code in.
+                echo "Refreshing stale, untagged release branch from current main."
+                git push origin --delete "$RELEASE_BRANCH"
+                git checkout -b "$RELEASE_BRANCH" "$MAIN_SHA"
+                npm version "$BASE_VERSION" --no-git-tag-version >/dev/null
+                npm version "$BUMP_TYPE" --no-git-tag-version >/dev/null
+                git config user.name "github-actions[bot]"
+                git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                git add package.json package-lock.json
+                git commit -m "chore(release): $TAG"
+                RELEASE_SHA="$(git rev-parse HEAD)"
+                git push origin "HEAD:refs/heads/$RELEASE_BRANCH"
+              else
+                echo "Reusing verified untagged release branch $RELEASE_BRANCH."
+              fi
             fi
           else
-            if [[ "$TAG_EXISTS" == "true" ]]; then
-              echo "::error::Tag $TAG exists but its recovery branch is missing. Refusing to rebuild from a different commit."
+            VERSION="$(calculate_next_version)"
+            TAG="v$VERSION"
+            RELEASE_BRANCH="release/v$VERSION"
+            if git ls-remote --exit-code --heads origin "refs/heads/$RELEASE_BRANCH" >/dev/null 2>&1; then
+              echo "::error::Release branch appeared during preparation. Retry after checking the concurrent release state."
               exit 1
             fi
             git checkout -b "$RELEASE_BRANCH" "$MAIN_SHA"
-            npm version "$BUMP_TYPE" --no-git-tag-version
+            npm version "$BASE_VERSION" --no-git-tag-version >/dev/null
+            npm version "$BUMP_TYPE" --no-git-tag-version >/dev/null
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add package.json package-lock.json
@@ -170,6 +210,10 @@ jobs:
           if [[ "$TAG_EXISTS" == "true" ]]; then
             echo "Reusing verified tag $TAG."
           else
+            if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+              echo "::error::Tag $TAG appeared unexpectedly. Refusing to overwrite it."
+              exit 1
+            fi
             git tag -a "$TAG" "$RELEASE_SHA" -m "PuthiFlow $TAG"
             git push origin "$TAG"
           fi
