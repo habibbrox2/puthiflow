@@ -71,8 +71,8 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           base: main
-          branch: release/version-bump
-          delete-branch: true
+          branch: release/v${{ steps.version.outputs.version }}
+          delete-branch: false
           commit-message: "chore(release): ${{ steps.version.outputs.tag }}"
           title: "chore(release): ${{ steps.version.outputs.tag }}"
           body: |
@@ -84,4 +84,3 @@ jobs:
 
             This PR updates `package.json` and `package-lock.json`.
             CI must pass before merging. The production release workflow runs only after this PR is merged.
-          labels: release
