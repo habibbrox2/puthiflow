@@ -2,9 +2,9 @@ name: CI/CD Pipeline
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, clean-main ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, clean-main ]
   release:
     types: [ published ]
 
@@ -13,10 +13,32 @@ env:
 
 jobs:
   # -------------------------------------------------
+  # Preflight: required source files must be tracked
+  # -------------------------------------------------
+  preflight:
+    name: Preflight (lockfile + installer script)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify required files are tracked
+        run: |
+          set -e
+          for file in package-lock.json build/installer.nsh; do
+            if ! git ls-files --error-unmatch "$file" > /dev/null 2>&1; then
+              echo "::error::$file is not tracked by git but is required for a reproducible build"
+              exit 1
+            fi
+          done
+          echo "package-lock.json and build/installer.nsh are tracked"
+
+  # -------------------------------------------------
   # Lint
   # -------------------------------------------------
   lint:
     name: Lint (ESLint)
+    needs: [preflight]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -39,6 +61,7 @@ jobs:
   # -------------------------------------------------
   test:
     name: Test (Jest)
+    needs: [preflight]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

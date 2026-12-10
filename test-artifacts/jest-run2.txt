@@ -1,0 +1,36 @@
+﻿node.exe : PASS tests/renderer.test.js (5.412 s)
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (PASS tests/renderer.test.js (5.412 s):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+PASS tests/components.test.js
+FAIL tests/updater.test.js
+  ΓùÅ update lifecycle ΓÇ║ checks for updates and reports the available version
+
+    TypeError: Cannot read properties of undefined (reading 'channel')
+
+    [0m [90m 127 |[39m       canInstall[33m:[39m [36mfalse[39m[33m,[39m
+     [90m 128 |[39m     })[33m;[39m
+    [31m[1m>[22m[39m[90m 129 |[39m     expect(sent[33m.[39mat([33m-[39m[35m1[39m)[33m.[39mchannel)[33m.
+[39mtoBe([32m"puthiflow:update-event"[39m)[33m;[39m
+     [90m     |[39m                       [31m[1m^[22m[39m
+     [90m 130 |[39m     expect(sent[33m.[39mat([33m-[39m[35m1[39m)[33m.[39mpayload[33m.[39mstatus)[33m.[3
+9mtoBe([33mUPDATE_STATUS[39m[33m.[39m[33mAVAILABLE[39m)[33m;[39m
+     [90m 131 |[39m   })[33m;[39m
+     [90m 132 |[39m[0m
+
+      at Object.<anonymous> (tests/updater.test.js:129:23)
+
+PASS tests/pdf-ops.test.js
+PASS tests/pdf-workflow.test.js
+PASS tests/main-process.test.js
+PASS tests/preload.test.js
+PASS tests/main-single-instance.test.js
+
+Test Suites: 1 failed, 7 passed, 8 total
+Tests:       1 failed, 115 passed, 116 total
+Snapshots:   0 total
+Time:        10.887 s
+Ran all test suites.

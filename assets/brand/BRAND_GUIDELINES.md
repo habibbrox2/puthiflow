@@ -7,7 +7,7 @@
 - Brand idea: Bengali literary heritage expressed through a clear, modern document workflow.
 
 ## Identity concept
-The mark combines a Bengali-inspired letterform with an open book. It should communicate reading, knowledge, document handling, and forward movement without relying on national symbols as decoration.
+The mark combines an open book with upward-flowing page shapes. It represents reading, knowledge, document handling, and forward movement. Use the supplied SVG as the canonical source; do not redraw it independently.
 
 ## Color tokens
 | Token | Hex | Usage |
@@ -31,7 +31,25 @@ The mark combines a Bengali-inspired letterform with an open book. It should com
 - Use `puthiflow-mark.svg` for square app/icon placements.
 - Keep clear space equal to at least 12% of the mark width.
 - Do not stretch, recolor, rotate, add shadows, or place on low-contrast backgrounds.
-- For Windows installer assets, generate and validate platform-specific ICO/PNG exports from the master vector before configuring packaging.
+- Preserve the original SVG files as the canonical vector masters.
+
+## Windows icon exports
+- Generator: `generate_icon.py` at the project root.
+- Source: `assets/brand/puthiflow-mark.svg`.
+- Rasterizer: installed Google Chrome or Microsoft Edge headless renderer.
+- Python dependency: Pillow.
+- PNG exports: `assets/brand/icon-pngs/puthiflow-icon-{16,24,32,48,64,128,256,512}.png`.
+- Windows ICO: `assets/brand/puthiflow.ico`, containing 16, 24, 32, 48, 64, 128 and 256 px frames.
+- Regenerate after changing the SVG: `python generate_icon.py`.
+- The generator validates dimensions and confirms each output contains non-blank artwork.
+- Do not rename a PNG to `.ico`; regenerate the actual multi-resolution ICO.
+
+## Application integration
+- Electron BrowserWindow icon: `src/main.js` -> `assets/brand/puthiflow.ico`.
+- Electron Forge packager icon: `forge.config.js`.
+- electron-builder Windows/NSIS icon: `package.json` -> `build.win.icon`, installer and uninstaller icon settings.
+- Renderer favicon and header mark: `src/index.html` -> `puthiflow-mark.svg`.
+- Keep these references aligned with the canonical asset names.
 
 ## Product naming
 - PuthiFlow Reader

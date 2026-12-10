@@ -1,169 +1,1536 @@
 ﻿<!DOCTYPE html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PuthiFlow — Your Documents. Your Flow.</title>
-  <link rel="icon" type="image/svg+xml" href="../assets/brand/puthiflow-mark.svg" />
-  <link rel="stylesheet" href="./vendor/pdfjs/web/pdf_viewer.css" />
-  <style>
-    :root{--navy:#06264D;--ink:#0A2547;--river:#078FCB;--flow:#1767E8;--orange:#FF9A32;--paper:#F7F9FC;--line:#DCE6F1;}
-    *{box-sizing:border-box;margin:0;padding:0}
-    html,body,#app{height:100%;width:100%;overflow:hidden}
-    body{font-family:"Segoe UI","Nirmala UI","Vrinda","Kalpurush","SolaimanLipi","Noto Sans Bengali","Noto Sans",Arial,sans-serif;background:#E9EDF2;color:#1f2f42}
-    #app{display:flex;flex-direction:column}
-    #topbar{height:56px;background:linear-gradient(180deg,#0A2F5A,#06264D);color:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 14px;box-shadow:0 2px 10px rgba(0,0,0,.12)}
-    .brand{display:flex;align-items:center;gap:10px}.brand img{width:30px;height:30px}.brand .name{font-size:18px;font-weight:700}.brand .tag{font-size:11px;color:rgba(255,255,255,.75);margin-left:8px}
-    .btn-primary{border:none;background:var(--river);color:#fff;padding:9px 14px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer}
-    .btn-primary:hover{background:var(--flow)}
-    #main{flex:1;display:flex;min-height:0}
-    #sidebar{width:220px;background:#F8FAFC;border-right:1px solid var(--line);display:flex;flex-direction:column}
-    #sidebar-header{padding:14px 16px;font-size:13px;font-weight:700;color:#36506F;border-bottom:1px solid #E4EAF1;background:#fff}
-    .sidebar-list{padding:10px;display:flex;flex-direction:column;gap:4px}
-    .sidebar-item{border:none;background:transparent;color:#334A63;padding:10px;border-radius:8px;text-align:left;cursor:pointer;font-size:13px}
-    .sidebar-item:hover{background:#EDF3F9}.sidebar-item.active{background:#E7F2FA;color:#0A5FA8;font-weight:600}
-    .sidebar-footer{margin-top:auto;padding:14px 16px;border-top:1px solid #E4EAF1;font-size:11px;color:#6B7C90;background:#fff;line-height:1.5}
-    #viewer-wrap{flex:1;min-width:0;display:flex;flex-direction:column}
-    #toolbar{min-height:56px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:8px 12px;flex-wrap:wrap}
-    .tool-btn{height:32px;min-width:32px;padding:0 10px;border:1px solid #D7E1EC;background:#fff;color:#2E4057;border-radius:8px;cursor:pointer;font-size:12px}
-    .tool-btn:hover{background:#F5F8FB;border-color:#BFD3E8}.tool-btn.active{background:#E8F2FF;border-color:#7CB3EA;color:#0A56A3}
-    .tool-btn:disabled{opacity:.45;cursor:default}
-    .tool-sep{width:1px;height:22px;background:#DDE5EE;margin:0 2px}
-    .zoom-label{min-width:52px;text-align:center;font-size:12px;font-weight:600;color:#3A4E66}
-    #file-name{margin-left:auto;font-size:12px;color:#5B6D82;max-width:24%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
-    #search-box{display:flex;align-items:center;gap:6px;margin-left:4px}
-    #search-input{height:32px;width:180px;border:1px solid #D7E1EC;border-radius:8px;padding:0 10px;font-size:12px;font-family:inherit}
-    #search-count{font-size:11px;color:#5D6F84;min-width:44px}
-    #viewerContainer{flex:1;overflow:auto;position:absolute;inset:56px 0 38px 0;background:#E9EDF2}
-    #viewer-wrap{position:relative}
-    #viewer.pdfViewer{padding:16px 0}
-    .empty-state{position:absolute;inset:56px 0 38px 0;display:flex;align-items:center;justify-content:center;padding:24px;pointer-events:none}
-    .empty-card{pointer-events:auto;text-align:center;max-width:500px;color:#50657D}
-    .empty-icon{width:84px;height:84px;margin:0 auto 16px;border-radius:20px;background:linear-gradient(180deg,#F6FAFF,#EAF2FA);border:1px solid #D8E6F3;display:flex;align-items:center;justify-content:center;color:#5A88B5;font-size:34px}
-    .empty-card h2{font-size:20px;color:#1F3650;margin-bottom:8px}.empty-card p{font-size:13px;line-height:1.7;margin-bottom:18px;color:#5D7188}
-    #statusbar{height:38px;background:#fff;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 14px;font-size:12px;color:#5D6F84;position:absolute;left:0;right:0;bottom:0}
-    #statusbar strong{color:#23415F}
-    #file-picker{display:none}
-    .modal-backdrop{position:fixed;inset:0;background:rgba(10,20,35,.35);display:none;align-items:center;justify-content:center;z-index:100}
-    .modal{background:#fff;border-radius:12px;width:min(560px,92vw);box-shadow:0 20px 50px rgba(0,0,0,.2);overflow:hidden}
-    .modal-header{padding:14px 16px;font-weight:700;color:#17324F;border-bottom:1px solid #E6EDF5;display:flex;justify-content:space-between;align-items:center}
-    .modal-body{padding:16px}.modal-body p{font-size:12px;color:#5B6D82;margin-bottom:10px}
-    #sig-canvas{width:100%;height:220px;border:1px solid #CAD7E5;border-radius:8px;background:#fff;touch-action:none;cursor:crosshair}
-    .modal-actions{padding:12px 16px;border-top:1px solid #E6EDF5;display:flex;gap:8px;justify-content:flex-end}
-    .btn-secondary{border:1px solid #D7E1EC;background:#fff;color:#2E4057;padding:8px 12px;border-radius:8px;cursor:pointer;font-size:13px}
-    .note{font-size:11px;color:#6A7C90;padding:0 16px 12px}
-    .font-select{height:32px;border:1px solid #D7E1EC;border-radius:8px;padding:0 8px;font-size:12px;background:#fff;max-width:170px}
-    @media (max-width:1100px){#sidebar{display:none}#search-input{width:120px}#file-name{max-width:20%}}
-  </style>
-</head>
-<body>
-  <div id="app">
-    <header id="topbar">
-      <div class="brand">
-        <img src="../assets/brand/puthiflow-mark.svg" alt="PuthiFlow" />
-        <div><span class="name">PuthiFlow</span><span class="tag">Your Documents. Your Flow.</span></div>
-      </div>
-      <div style="display:flex;gap:8px;align-items:center">
-        <button class="btn-primary" id="btn-save" type="button">Save PDF</button>
-        <button class="btn-primary" id="btn-open" type="button">Open PDF</button>
-      </div>
-    </header>
-    <div id="main">
-      <aside id="sidebar">
-        <div id="sidebar-header">Documents</div>
-        <div class="sidebar-list">
-          <button class="sidebar-item active" id="nav-open" type="button">Open PDF</button>
-          <button class="sidebar-item" id="nav-sample" type="button">Open Sample PDF</button>
-        </div>
-        <div class="sidebar-footer"><strong style="color:#23415F">PuthiFlow</strong><br/>Secure local PDF viewer & editor.<br/>Forms, text, draw, highlight, signature, search.<br/>Unicode/Bangla font support.</div>
-      </aside>
-      <section id="viewer-wrap">
-        <div id="toolbar">
-          <button class="tool-btn" id="btn-prev" disabled>◀</button>
-          <span class="zoom-label" id="page-indicator">0 / 0</span>
-          <button class="tool-btn" id="btn-next" disabled>▶</button>
-          <div class="tool-sep"></div>
-          <button class="tool-btn" id="btn-zoom-out" disabled>−</button>
-          <span class="zoom-label" id="zoom-label">100%</span>
-          <button class="tool-btn" id="btn-zoom-in" disabled>+</button>
-          <button class="tool-btn" id="btn-fit" disabled>Fit</button>
-          <div class="tool-sep"></div>
-          <button class="tool-btn active" id="tool-select" disabled>Select</button>
-          <button class="tool-btn" id="tool-text" disabled>Text</button>
-          <button class="tool-btn" id="tool-draw" disabled>Draw</button>
-          <button class="tool-btn" id="tool-highlight" disabled>Highlight</button>
-          <button class="tool-btn" id="tool-sign" disabled>Signature</button>
-          <select class="font-select" id="font-select" title="Text font (Unicode/Bangla supported)" disabled>
-            <optgroup label="Bangla Unicode">
-              <option value="Nirmala UI">Nirmala UI (Unicode)</option>
-              <option value="Vrinda">Vrinda (Unicode)</option>
-              <option value="Noto Sans Bengali">Noto Sans Bengali (Unicode)</option>
-              <option value="Kalpurush">Kalpurush (Unicode)</option>
-              <option value="SolaimanLipi">SolaimanLipi (Unicode)</option>
-              <option value="Siyam Rupali">Siyam Rupali (Unicode)</option>
-            </optgroup>
-            <optgroup label="Bangla Bijoy (Legacy)">
-              <option value="SutonnyMJ">SutonnyMJ (Bijoy)</option>
-              <option value="SutonnyOMJ">SutonnyOMJ (Bijoy)</option>
-              <option value="SutonnySushreeMJ">SutonnySushreeMJ (Bijoy)</option>
-              <option value="TonnyBanglaMJ">TonnyBanglaMJ (Bijoy)</option>
-            </optgroup>
-            <optgroup label="General">
-              <option value="Segoe UI">Segoe UI</option>
-              <option value="Arial">Arial</option>
-              <option value="Times New Roman">Times New Roman</option>
-            </optgroup>
-          </select>
-          <div class="tool-sep"></div>
-          <div id="search-box">
-            <input id="search-input" type="text" placeholder="Search text..." />
-            <button class="tool-btn" id="btn-search-prev" disabled>↑</button>
-            <button class="tool-btn" id="btn-search-next" disabled>↓</button>
-            <span id="search-count"></span>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>PuthiFlow — Your Documents. Your Flow.</title>
+    <link rel="icon" type="image/svg+xml" href="../assets/brand/puthiflow-mark.svg" />
+    <link rel="stylesheet" href="./vendor/pdfjs/web/pdf_viewer.css" />
+    <style>
+      :root {
+        --navy: #06264d;
+        --navy-2: #0a3563;
+        --ink: #0a2547;
+        --river: #078fcb;
+        --flow: #1767e8;
+        --orange: #ff9a32;
+        --paper: #f7f9fc;
+        --line: #dce6f1;
+        --line-strong: #c6d6e7;
+        --text: #1f2f42;
+        --muted: #5d6f84;
+        --surface: #ffffff;
+        --surface-2: #f1f6fb;
+        --radius: 10px;
+        --radius-lg: 14px;
+        --shadow-1: 0 1px 2px rgba(16, 38, 60, 0.08), 0 4px 14px rgba(16, 38, 60, 0.06);
+        --shadow-2: 0 18px 44px rgba(9, 30, 54, 0.2);
+        --topbar-h: 56px;
+        --sidebar-w: 236px;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      html,
+      body,
+      #app {
+        height: 100%;
+        width: 100%;
+        overflow: hidden;
+      }
+      body {
+        font-family: "Segoe UI", "Nirmala UI", "Vrinda", "Kalpurush", "SolaimanLipi",
+          "Noto Sans Bengali", "Noto Sans", Arial, sans-serif;
+        background: #e9edf2;
+        color: var(--text);
+        -webkit-font-smoothing: antialiased;
+      }
+      #app {
+        display: flex;
+        flex-direction: column;
+      }
+
+      /* ---------- Top bar ---------- */
+      #topbar {
+        position: relative;
+        z-index: 40;
+        flex: 0 0 auto;
+        height: var(--topbar-h);
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 0 12px;
+        color: #fff;
+        background: linear-gradient(120deg, #08294e 0%, #0a3a6c 55%, #0b4f88 100%);
+        box-shadow: 0 2px 12px rgba(4, 20, 40, 0.22);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+      .brand img {
+        width: 30px;
+        height: 30px;
+        flex: 0 0 auto;
+      }
+      .brand-text {
+        display: flex;
+        flex-direction: column;
+        line-height: 1.15;
+        min-width: 0;
+      }
+      .brand .name {
+        font-size: 17px;
+        font-weight: 700;
+        letter-spacing: 0.01em;
+      }
+      .brand .tag {
+        font-size: 10.5px;
+        color: rgba(255, 255, 255, 0.72);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .topbar-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-left: auto;
+      }
+      .btn-primary,
+      .btn-ghost,
+      .btn-icon {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        border: 0;
+        border-radius: 9px;
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 0.16s ease, box-shadow 0.16s ease, transform 0.06s ease;
+      }
+      .btn-primary {
+        background: linear-gradient(180deg, #159ad6, var(--river));
+        color: #fff;
+        padding: 9px 15px;
+        box-shadow: 0 2px 8px rgba(3, 70, 110, 0.35);
+      }
+      .btn-primary:hover {
+        background: linear-gradient(180deg, #23a6e2, #0a9ad9);
+      }
+      .btn-primary:active {
+        transform: translateY(1px);
+      }
+      .btn-ghost {
+        background: rgba(255, 255, 255, 0.12);
+        color: #fff;
+        padding: 9px 13px;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+      }
+      .btn-ghost:hover {
+        background: rgba(255, 255, 255, 0.2);
+      }
+      .btn-icon {
+        width: 36px;
+        height: 36px;
+        justify-content: center;
+        background: transparent;
+        color: #fff;
+        padding: 0;
+      }
+      .btn-icon:hover {
+        background: rgba(255, 255, 255, 0.14);
+      }
+      .btn-icon svg,
+      .btn-ghost svg,
+      .btn-primary svg {
+        width: 16px;
+        height: 16px;
+        flex: 0 0 auto;
+      }
+      #btn-sidebar {
+        display: none;
+      }
+      .menu-anchor {
+        position: relative;
+      }
+
+      /* ---------- Dropdown menu ---------- */
+      .menu {
+        position: absolute;
+        top: calc(100% + 8px);
+        right: 0;
+        min-width: 262px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-2);
+        padding: 6px;
+        z-index: 70;
+        display: none;
+        color: var(--text);
+      }
+      .menu.open {
+        display: block;
+        animation: menu-in 0.14s ease;
+      }
+      @keyframes menu-in {
+        from {
+          opacity: 0;
+          transform: translateY(-4px);
+        }
+      }
+      .menu-head {
+        padding: 8px 10px 5px;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #8a9bae;
+      }
+      .menu-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        border: 0;
+        background: transparent;
+        padding: 9px 10px;
+        border-radius: 8px;
+        font: inherit;
+        font-size: 13px;
+        color: #25384d;
+        text-align: left;
+        cursor: pointer;
+      }
+      .menu-item:hover:not(:disabled),
+      .menu-item:focus-visible {
+        background: #eef5fd;
+        color: #0a56a3;
+        outline: none;
+      }
+      .menu-item:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      .menu-item .mi-ico {
+        width: 22px;
+        text-align: center;
+        color: #4d7fae;
+        font-size: 14px;
+      }
+      .menu-item .kbd {
+        margin-left: auto;
+        font-size: 10.5px;
+        color: #8b9caf;
+        background: #f4f8fc;
+        border: 1px solid #e3ecf5;
+        border-radius: 5px;
+        padding: 1px 5px;
+      }
+      .menu-sep {
+        height: 1px;
+        background: var(--line);
+        margin: 6px 4px;
+      }
+
+      /* ---------- Layout ---------- */
+      #main {
+        flex: 1 1 auto;
+        display: flex;
+        min-height: 0;
+      }
+      #sidebar {
+        flex: 0 0 var(--sidebar-w);
+        width: var(--sidebar-w);
+        background: #f9fbfd;
+        border-right: 1px solid var(--line);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        transition: transform 0.22s ease;
+      }
+      #sidebar-header {
+        padding: 14px 16px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+        color: #47617e;
+        border-bottom: 1px solid #e7eef6;
+        background: #fff;
+      }
+      .sidebar-list {
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        overflow-y: auto;
+      }
+      .sidebar-item {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        border: 0;
+        background: transparent;
+        color: #334a63;
+        padding: 9px 10px;
+        border-radius: 8px;
+        text-align: left;
+        cursor: pointer;
+        font: inherit;
+        font-size: 13px;
+        width: 100%;
+      }
+      .sidebar-item:hover:not(:disabled) {
+        background: #edf4fb;
+        color: #0a56a3;
+      }
+      .sidebar-item.active {
+        background: #e7f2fa;
+        color: #0a5fa8;
+        font-weight: 600;
+      }
+      .sidebar-item:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      .sidebar-item .si-ico {
+        width: 18px;
+        text-align: center;
+        color: #5d8cb8;
+      }
+      .sidebar-group {
+        padding: 12px 16px 4px;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+        color: #8b9caf;
+      }
+      .sidebar-footer {
+        margin-top: auto;
+        padding: 12px 16px;
+        border-top: 1px solid #e7eef6;
+        font-size: 11px;
+        color: #6b7c90;
+        background: #fff;
+        line-height: 1.55;
+      }
+      #sidebar-scrim {
+        display: none;
+      }
+      #viewer-wrap {
+        position: relative;
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+
+      /* ---------- Toolbar ---------- */
+      #toolbar {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        background: linear-gradient(180deg, #ffffff, #fbfdff);
+        border-bottom: 1px solid var(--line);
+        overflow-x: auto;
+        overflow-y: hidden;
+        scrollbar-width: thin;
+      }
+      #toolbar::-webkit-scrollbar {
+        height: 6px;
+      }
+      #toolbar::-webkit-scrollbar-thumb {
+        background: #d5e0ec;
+        border-radius: 6px;
+      }
+      .tool-group {
+        display: flex;
+        align-items: center;
+        gap: 3px;
+        padding: 3px;
+        background: var(--surface-2);
+        border: 1px solid #e4ebf3;
+        border-radius: 11px;
+        flex: 0 0 auto;
+      }
+      .tool-btn {
+        height: 30px;
+        min-width: 30px;
+        padding: 0 9px;
+        border: 0;
+        background: transparent;
+        color: #2e4057;
+        border-radius: 8px;
+        cursor: pointer;
+        font: inherit;
+        font-size: 12.5px;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        white-space: nowrap;
+        transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+      }
+      .tool-btn:hover:not(:disabled) {
+        background: #fff;
+        color: #0a56a3;
+        box-shadow: var(--shadow-1);
+      }
+      .tool-btn.active {
+        background: linear-gradient(180deg, #eaf3ff, #dcebff);
+        color: #0a4f97;
+        box-shadow: inset 0 0 0 1px #b7d4f5;
+      }
+      .tool-btn:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      .tool-btn:focus-visible,
+      .btn-primary:focus-visible,
+      .btn-ghost:focus-visible,
+      .btn-icon:focus-visible,
+      .btn-secondary:focus-visible,
+      .sidebar-item:focus-visible {
+        outline: 2px solid var(--river);
+        outline-offset: 2px;
+      }
+      /* ---------- View/Editor mode ---------- */
+      .mode-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        border: 1px solid rgba(255,255,255,0.25);
+        background: rgba(255,255,255,0.08);
+        color: #fff;
+        border-radius: 999px;
+        padding: 6px 12px;
+        font: inherit;
+        font-size: 12.5px;
+        font-weight: 700;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 0.16s ease, box-shadow 0.16s ease;
+      }
+      .mode-toggle:hover { background: rgba(255,255,255,0.18); }
+      .mode-toggle:disabled { opacity: 0.45; cursor: default; }
+      .mode-toggle .mode-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #7dd3fc;
+        box-shadow: 0 0 0 3px rgba(125,211,252,0.18);
+        flex: 0 0 auto;
+      }
+      .mode-toggle.editor-on {
+        background: rgba(255,154,50,0.18);
+        border-color: rgba(255,154,50,0.5);
+        color: #fff2dd;
+      }
+      .mode-toggle.editor-on .mode-dot {
+        background: var(--orange);
+        box-shadow: 0 0 0 3px rgba(255,154,50,0.22);
+      }
+      .editor-only[hidden] { display: none !important; }
+      #mode-indicator {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+        color: #5d6f84;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #f1f6fb;
+        border: 1px solid #e4ebf3;
+        white-space: nowrap;
+      }
+      #mode-indicator.editor-on {
+        color: #8a4b00;
+        background: #fff6e8;
+        border-color: #f2d7a6;
+      }
+      .tool-btn .ico {
+        font-size: 13px;
+        line-height: 1;
+      }
+      .tool-sep {
+        width: 1px;
+        height: 20px;
+        background: #dde5ee;
+        margin: 0 3px;
+      }
+      .zoom-label {
+        min-width: 52px;
+        text-align: center;
+        font-size: 12px;
+        font-weight: 600;
+        color: #3a4e66;
+        font-variant-numeric: tabular-nums;
+      }
+      #page-indicator {
+        display: none;
+      }
+      #file-name {
+        margin-left: auto;
+        padding-left: 10px;
+        font-size: 12px;
+        color: #5b6d82;
+        max-width: 24%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        text-align: right;
+      }
+      #file-name.dirty::after {
+        content: " •";
+        color: var(--orange);
+        font-weight: 700;
+      }
+      #search-box {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      #search-input {
+        height: 30px;
+        width: 180px;
+        border: 1px solid #d7e1ec;
+        border-radius: 8px;
+        padding: 0 10px;
+        font-size: 12px;
+        font-family: inherit;
+        background: #fff;
+        color: var(--text);
+      }
+      #search-input:focus {
+        outline: none;
+        border-color: #8fbdec;
+        box-shadow: 0 0 0 3px rgba(23, 103, 232, 0.12);
+      }
+      #search-count {
+        font-size: 11px;
+        color: #5d6f84;
+        min-width: 44px;
+        text-align: center;
+      }
+      #page-input {
+        width: 54px;
+        height: 28px;
+        text-align: center;
+        border: 1px solid #d7e1ec;
+        border-radius: 6px;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        color: #3a4e66;
+        background: #fff;
+      }
+      #page-input:disabled {
+        opacity: 0.55;
+      }
+      #page-input::-webkit-outer-spin-button,
+      #page-input::-webkit-inner-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+      }
+      .font-select {
+        height: 30px;
+        border: 1px solid #d7e1ec;
+        border-radius: 8px;
+        padding: 0 8px;
+        font-size: 12px;
+        background: #fff;
+        color: var(--text);
+        max-width: 172px;
+      }
+
+      /* ---------- Viewer ---------- */
+      #viewer-host {
+        flex: 1 1 auto;
+        min-height: 0;
+        position: relative;
+        display: flex;
+      }
+      #viewerContainer {
+        position: absolute;
+        inset: 0;
+        overflow: auto;
+        background: radial-gradient(circle at 30% 10%, #f2f6fa 0%, #e6ebf1 70%, #dfe5ec 100%);
+      }
+      #viewerContainer.stamp-mode {
+        cursor: crosshair;
+      }
+      #viewer.pdfViewer {
+        padding: 18px 0;
+      }
+      .empty-state {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        pointer-events: none;
+        z-index: 5;
+      }
+      .empty-card {
+        pointer-events: auto;
+        text-align: center;
+        max-width: 520px;
+        color: #50657d;
+        background: rgba(255, 255, 255, 0.86);
+        border: 1px solid #e2ebf4;
+        border-radius: 18px;
+        padding: 28px 26px;
+        box-shadow: var(--shadow-1);
+        backdrop-filter: blur(3px);
+      }
+      .empty-icon {
+        width: 76px;
+        height: 76px;
+        margin: 0 auto 14px;
+        border-radius: 18px;
+        background: linear-gradient(180deg, #f6faff, #e9f2fa);
+        border: 1px solid #d8e6f3;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 32px;
+      }
+      .empty-card h2 {
+        font-size: 20px;
+        color: #1f3650;
+        margin-bottom: 8px;
+      }
+      .empty-card p {
+        font-size: 13px;
+        line-height: 1.7;
+        margin-bottom: 18px;
+        color: #5d7188;
+      }
+      .empty-actions {
+        display: flex;
+        gap: 8px;
+        justify-content: center;
+        flex-wrap: wrap;
+      }
+      .empty-actions .btn-secondary {
+        background: #fff;
+      }
+
+      /* ---------- Status bar ---------- */
+      #statusbar {
+        flex: 0 0 36px;
+        height: 36px;
+        background: #fff;
+        border-top: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 0 14px;
+        font-size: 12px;
+        color: #5d6f84;
+      }
+      #statusbar strong {
+        color: #23415f;
+        font-variant-numeric: tabular-nums;
+      }
+      #status-text {
+        margin-left: auto;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: #47607a;
+      }
+      #status-hint {
+        font-size: 11px;
+        color: #8b9caf;
+        white-space: nowrap;
+      }
+
+      /* ---------- Loading + toast ---------- */
+      #loading {
+        position: absolute;
+        inset: 0;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        background: rgba(233, 237, 242, 0.68);
+        backdrop-filter: blur(2px);
+        z-index: 25;
+      }
+      #loading.on {
+        display: flex;
+      }
+      .loading-card {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 13px;
+        padding: 24px 34px;
+        border-radius: 16px;
+        background: rgba(255, 255, 255, 0.94);
+        border: 1px solid #e3ecf6;
+        box-shadow: var(--shadow-1);
+        font-size: 13px;
+        color: #33506f;
+        font-weight: 600;
+        animation: loading-in 0.18s ease;
+      }
+      @keyframes loading-in {
+        from {
+          opacity: 0;
+          transform: translateY(6px) scale(0.98);
+        }
+      }
+      .orbit {
+        position: relative;
+        width: 42px;
+        height: 42px;
+        border-radius: 50%;
+        border: 3px solid #dceaf7;
+        border-top-color: var(--river);
+        animation: spin 0.9s linear infinite;
+      }
+      .orbit::after {
+        content: "";
+        position: absolute;
+        inset: 6px;
+        border-radius: 50%;
+        border: 2px solid transparent;
+        border-bottom-color: var(--orange);
+        animation: spin 1.5s linear infinite reverse;
+      }
+      .loading-track {
+        width: 190px;
+        height: 4px;
+        border-radius: 999px;
+        background: #e2ecf6;
+        overflow: hidden;
+      }
+      .loading-fill {
+        width: 42%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, var(--river), var(--flow));
+        animation: indeterminate 1.15s ease-in-out infinite;
+      }
+      @keyframes indeterminate {
+        0% {
+          transform: translateX(-115%);
+        }
+        100% {
+          transform: translateX(320%);
+        }
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      /* Skeleton shimmer for pages that have not painted yet. */
+      #viewer .page:not(:has(canvas))::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        background: linear-gradient(100deg, #f5f8fb 28%, #e8f0f8 46%, #f5f8fb 64%);
+        background-size: 220% 100%;
+        animation: shimmer 1.25s ease-in-out infinite;
+      }
+      @keyframes shimmer {
+        0% {
+          background-position: 120% 0;
+        }
+        100% {
+          background-position: -120% 0;
+        }
+      }
+      #viewer.pdfViewer .page canvas {
+        animation: canvas-in 0.18s ease both;
+      }
+      @keyframes canvas-in {
+        from {
+          opacity: 0;
+        }
+      }
+      .tool-btn:active:not(:disabled) {
+        transform: translateY(1px);
+      }
+
+      /* ---------- Update panel ---------- */
+      .update-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--orange);
+        box-shadow: 0 0 0 0 rgba(255, 154, 50, 0.6);
+        animation: pulse 1.8s ease-out infinite;
+        margin-left: 2px;
+      }
+      @keyframes pulse {
+        70% {
+          box-shadow: 0 0 0 7px rgba(255, 154, 50, 0);
+        }
+        100% {
+          box-shadow: 0 0 0 0 rgba(255, 154, 50, 0);
+        }
+      }
+      #update-panel {
+        position: fixed;
+        right: 18px;
+        bottom: 52px;
+        width: min(360px, calc(100vw - 32px));
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        box-shadow: var(--shadow-2);
+        padding: 14px 16px;
+        z-index: 190;
+        display: none;
+        animation: update-in 0.22s ease;
+      }
+      #update-panel.open {
+        display: block;
+      }
+      @keyframes update-in {
+        from {
+          opacity: 0;
+          transform: translateY(10px) scale(0.99);
+        }
+      }
+      .update-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 4px;
+      }
+      .update-head strong {
+        font-size: 13.5px;
+        color: #14304f;
+      }
+      .update-close {
+        margin-left: auto;
+        border: 0;
+        background: transparent;
+        color: #8294a8;
+        font-size: 18px;
+        line-height: 1;
+        cursor: pointer;
+        padding: 2px 4px;
+        border-radius: 6px;
+      }
+      .update-close:hover {
+        background: #f1f6fb;
+        color: #2e4057;
+      }
+      #update-message {
+        font-size: 12px;
+        color: #5b6d82;
+        line-height: 1.55;
+        margin-bottom: 10px;
+      }
+      .update-progress {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        margin-bottom: 10px;
+      }
+      .update-track {
+        flex: 1;
+        height: 6px;
+        border-radius: 999px;
+        background: #e4eef8;
+        overflow: hidden;
+      }
+      .update-fill {
+        width: 0%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, var(--river), var(--flow));
+        transition: width 0.25s ease;
+      }
+      .update-fill.indeterminate {
+        width: 38%;
+        animation: indeterminate 1.15s ease-in-out infinite;
+      }
+      #update-percent {
+        font-size: 11px;
+        color: #5d6f84;
+        font-variant-numeric: tabular-nums;
+        min-width: 36px;
+        text-align: right;
+      }
+      .update-actions {
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+      }
+      #update-error {
+        font-size: 11px;
+        color: #b42318;
+        line-height: 1.45;
+        margin-bottom: 8px;
+        word-break: break-word;
+      }
+      @media (max-width: 640px) {
+        #update-panel {
+          right: 10px;
+          left: 10px;
+          width: auto;
+          bottom: 46px;
+        }
+      }
+      #toast {
+        position: fixed;
+        left: 50%;
+        bottom: 54px;
+        transform: translate(-50%, 10px);
+        opacity: 0;
+        pointer-events: none;
+        background: #0b2a4a;
+        color: #fff;
+        padding: 10px 17px;
+        border-radius: 999px;
+        font-size: 12.5px;
+        box-shadow: var(--shadow-2);
+        transition: opacity 0.2s ease, transform 0.2s ease;
+        z-index: 200;
+        max-width: min(560px, 90vw);
+        text-align: center;
+      }
+      #toast.show {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+
+      /* ---------- Modals ---------- */
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(8, 20, 36, 0.42);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        z-index: 120;
+        padding: 20px;
+      }
+      .modal-backdrop.open {
+        display: flex;
+      }
+      .modal {
+        background: #fff;
+        border-radius: var(--radius-lg);
+        width: min(560px, 94vw);
+        max-height: 90vh;
+        box-shadow: var(--shadow-2);
+        overflow: auto;
+        animation: modal-in 0.16s ease;
+      }
+      @keyframes modal-in {
+        from {
+          opacity: 0;
+          transform: translateY(8px) scale(0.99);
+        }
+      }
+      .modal-header {
+        position: sticky;
+        top: 0;
+        background: #fff;
+        padding: 14px 16px;
+        font-weight: 700;
+        color: #17324f;
+        border-bottom: 1px solid #e6edf5;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        z-index: 2;
+      }
+      .modal-body {
+        padding: 16px;
+      }
+      .modal-body p {
+        font-size: 12.5px;
+        color: #5b6d82;
+        margin-bottom: 12px;
+        line-height: 1.55;
+      }
+      .choice-options {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .choice-option {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        border: 1px solid #dde7f1;
+        border-radius: 9px;
+        padding: 10px 12px;
+        font-size: 13px;
+        color: #2d4259;
+        cursor: pointer;
+      }
+      .choice-option:hover {
+        background: #f5f9fd;
+      }
+      .choice-option input {
+        accent-color: var(--flow);
+      }
+      #sig-canvas {
+        width: 100%;
+        height: 220px;
+        border: 1px solid #cad7e5;
+        border-radius: 10px;
+        background: #fff;
+        touch-action: none;
+        cursor: crosshair;
+        display: block;
+      }
+      .modal-actions {
+        position: sticky;
+        bottom: 0;
+        background: #fff;
+        padding: 12px 16px;
+        border-top: 1px solid #e6edf5;
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+      }
+      .btn-secondary {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        border: 1px solid #d7e1ec;
+        background: #fff;
+        color: #2e4057;
+        padding: 8px 13px;
+        border-radius: 8px;
+        cursor: pointer;
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .btn-secondary:hover {
+        background: #f5f8fb;
+        border-color: #bfd3e8;
+      }
+      .btn-secondary.danger {
+        color: #b42318;
+        border-color: #f2c7c1;
+      }
+      .btn-secondary.danger:hover {
+        background: #fdf3f2;
+      }
+      .note {
+        font-size: 11px;
+        color: #6a7c90;
+        padding: 0 16px 12px;
+      }
+      #file-picker,
+      #image-picker {
+        display: none;
+      }
+
+      /* ---------- Responsive ---------- */
+      @media (max-width: 1180px) {
+        #file-name {
+          max-width: 18%;
+        }
+        .brand .tag {
+          display: none;
+        }
+      }
+      @media (max-width: 980px) {
+        :root {
+          --sidebar-w: 210px;
+        }
+        .brand .tag {
+          display: none;
+        }
+        #search-input {
+          width: 140px;
+        }
+      }
+      @media (max-width: 860px) {
+        #btn-sidebar {
+          display: inline-flex;
+        }
+        #sidebar {
+          position: fixed;
+          top: var(--topbar-h);
+          bottom: 0;
+          left: 0;
+          width: min(80vw, 286px);
+          z-index: 35;
+          transform: translateX(-102%);
+          box-shadow: var(--shadow-2);
+        }
+        #app.sidebar-open #sidebar {
+          transform: translateX(0);
+        }
+        #sidebar-scrim {
+          position: fixed;
+          inset: var(--topbar-h) 0 0 0;
+          background: rgba(8, 20, 36, 0.38);
+          z-index: 30;
+          display: none;
+        }
+        #app.sidebar-open #sidebar-scrim {
+          display: block;
+        }
+        #file-name {
+          display: none;
+        }
+        #search-input {
+          width: 120px;
+        }
+        .tool-btn .label {
+          display: none;
+        }
+        .tool-btn {
+          padding: 0 8px;
+        }
+        #status-hint {
+          display: none;
+        }
+      }
+      @media (max-width: 640px) {
+        :root {
+          --topbar-h: 52px;
+        }
+        .brand .name {
+          font-size: 15px;
+        }
+        #topbar {
+          gap: 8px;
+          padding: 0 8px;
+        }
+        #toolbar {
+          padding: 6px 8px;
+          gap: 6px;
+        }
+        .zoom-label {
+          min-width: 44px;
+        }
+        #search-input {
+          width: 96px;
+        }
+        #statusbar {
+          font-size: 11px;
+          padding: 0 10px;
+        }
+        .empty-card {
+          padding: 22px 18px;
+        }
+        .empty-card h2 {
+          font-size: 17px;
+        }
+        #btn-open .label,
+        #btn-save .label {
+          display: none;
+        }
+        #btn-open,
+        #btn-save {
+          width: 36px;
+          padding: 0;
+          justify-content: center;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation-duration: 0.001ms !important;
+          transition-duration: 0.001ms !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <header id="topbar">
+        <button
+          class="btn-icon"
+          id="btn-sidebar"
+          type="button"
+          aria-label="Toggle sidebar"
+          aria-expanded="false"
+          aria-controls="sidebar"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M4 6h16M4 12h16M4 18h16" stroke-linecap="round" />
+          </svg>
+        </button>
+        <div class="brand">
+          <img src="../assets/brand/puthiflow-mark.svg" alt="" />
+          <div class="brand-text">
+            <span class="name">PuthiFlow</span>
+            <span class="tag">Your Documents. Your Flow.</span>
           </div>
-          <button class="tool-btn" id="btn-print" disabled>Print</button>
-          <div id="file-name">No document open</div>
         </div>
-
-        <div id="viewerContainer">
-          <div id="viewer" class="pdfViewer"></div>
-        </div>
-        <div class="empty-state" id="empty-state">
-          <div class="empty-card">
-            <div class="empty-icon">📄</div>
-            <h2>Open a PDF to begin</h2>
-            <p>View, fill forms, add text notes, draw, highlight, sign, search, and save your PDF locally. Unicode text (Bangla/English etc.) is supported.</p>
-            <button class="btn-primary" id="btn-open-empty" type="button">Open PDF File</button>
+        <div class="topbar-actions">
+          <button
+            class="mode-toggle"
+            id="btn-mode-toggle"
+            type="button"
+            aria-pressed="false"
+            aria-label="Switch to Editor mode"
+            title="Switch between View and Editor mode (Ctrl+E)"
+          >
+            <span class="mode-dot" aria-hidden="true"></span>
+            <span id="btn-mode-toggle-label">Edit PDF</span>
+          </button>
+          <button
+            class="btn-ghost"
+            id="btn-update"
+            type="button"
+            title="Check for updates"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+            aria-controls="update-panel"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M20 12a8 8 0 1 1-2.34-5.66" stroke-linecap="round" />
+              <path d="M20 4v5h-5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span id="update-version">Updates</span>
+            <span class="update-dot" id="update-dot" hidden aria-hidden="true"></span>
+          </button>
+          <div class="menu-anchor">
+            <button class="btn-ghost" id="btn-pages" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="pages-menu">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M7 3h7l4 4v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" />
+                <path d="M14 3v4h4M9 12h6M9 16h6" stroke-linecap="round" />
+              </svg>
+              <span class="label">Pages</span>
+            </button>
+            <div class="menu" id="pages-menu" role="menu" aria-labelledby="btn-pages">
+              <div class="menu-head">Combine &amp; organise</div>
+              <button class="menu-item" id="menu-merge" type="button" role="menuitem" disabled>
+                <span class="mi-ico" aria-hidden="true">⧉</span>Combine PDFs
+                <span class="kbd">Ctrl+M</span>
+              </button>
+              <button class="menu-item" id="menu-insert" type="button" role="menuitem" disabled>
+                <span class="mi-ico" aria-hidden="true">＋</span>Insert pages…
+              </button>
+              <button class="menu-item" id="menu-replace" type="button" role="menuitem" disabled>
+                <span class="mi-ico" aria-hidden="true">⇄</span>Replace current page…
+              </button>
+              <button class="menu-item" id="menu-delete" type="button" role="menuitem" disabled>
+                <span class="mi-ico" aria-hidden="true">🗑</span>Delete current page
+              </button>
+              <button class="menu-item" id="menu-rotate" type="button" role="menuitem" disabled>
+                <span class="mi-ico" aria-hidden="true">⟳</span>Rotate current page 90°
+              </button>
+              <div class="menu-sep"></div>
+              <div class="menu-head">Export &amp; images</div>
+              <button class="menu-item" id="menu-export-image" type="button" role="menuitem" disabled>
+                <span class="mi-ico" aria-hidden="true">🖼</span>Export current page as PNG
+              </button>
+              <button class="menu-item" id="menu-export-all" type="button" role="menuitem" disabled>
+                <span class="mi-ico" aria-hidden="true">🗂</span>Export all pages as PNG…
+              </button>
+              <button class="menu-item" id="menu-add-image" type="button" role="menuitem" disabled>
+                <span class="mi-ico" aria-hidden="true">📌</span>Add image to page…
+              </button>
+              <button class="menu-item" id="menu-images-to-pdf" type="button" role="menuitem">
+                <span class="mi-ico" aria-hidden="true">📄</span>Images to PDF…
+                <span class="kbd">Ctrl+I</span>
+              </button>
+            </div>
           </div>
+          <button class="btn-primary" id="btn-open" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M4 18V6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z" />
+            </svg>
+            <span class="label">Open</span>
+          </button>
+          <button class="btn-primary" id="btn-save" type="button" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M5 4h11l3 3v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z" />
+              <path d="M8 4v6h8V4M8 20v-6h8v6" stroke-linecap="round" />
+            </svg>
+            <span class="label">Save PDF</span>
+          </button>
         </div>
+      </header>
 
-        <footer id="statusbar">
-          <div>Page <strong id="page-current">0</strong> of <strong id="page-total">0</strong></div>
-          <div id="status-text">Ready</div>
-        </footer>
-      </section>
+      <div id="main">
+        <aside id="sidebar" aria-label="Document navigation">
+          <div id="sidebar-header">Documents</div>
+          <div class="sidebar-list">
+            <button class="sidebar-item active" id="nav-open" type="button">
+              <span class="si-ico" aria-hidden="true">📂</span>Open PDF
+            </button>
+            <button class="sidebar-item" id="nav-sample" type="button">
+              <span class="si-ico" aria-hidden="true">📄</span>Open sample PDF
+            </button>
+          </div>
+          <div class="sidebar-group">Pages &amp; images</div>
+          <div class="sidebar-list">
+            <button class="sidebar-item" id="side-merge" type="button" disabled>
+              <span class="si-ico" aria-hidden="true">⧉</span>Combine PDFs
+            </button>
+            <button class="sidebar-item" id="side-insert" type="button" disabled>
+              <span class="si-ico" aria-hidden="true">＋</span>Insert pages
+            </button>
+            <button class="sidebar-item" id="side-replace" type="button" disabled>
+              <span class="si-ico" aria-hidden="true">⇄</span>Replace page
+            </button>
+            <button class="sidebar-item" id="side-delete" type="button" disabled>
+              <span class="si-ico" aria-hidden="true">🗑</span>Delete page
+            </button>
+            <button class="sidebar-item" id="side-export" type="button" disabled>
+              <span class="si-ico" aria-hidden="true">🖼</span>Export as PNG
+            </button>
+            <button class="sidebar-item" id="side-image" type="button" disabled>
+              <span class="si-ico" aria-hidden="true">📌</span>Add image
+            </button>
+            <div class="sidebar-head" style="font-size: 11px; color: #6b7f95; padding: 10px 12px 4px; letter-spacing: 0.06em; text-transform: uppercase">Images</div>
+            <button class="sidebar-item" id="side-images" type="button">
+              <span class="si-ico" aria-hidden="true">🖼</span>Images to PDF
+            </button>
+          </div>
+          <div class="sidebar-group">Windows</div>
+          <div class="sidebar-list">
+            <button
+              class="sidebar-item"
+              id="side-shell"
+              type="button"
+              aria-pressed="false"
+              title="Add PuthiFlow to the right-click menu in File Explorer"
+            >
+              <span class="si-ico" aria-hidden="true">🖱</span><span id="side-shell-label">Right-click menu: off</span>
+            </button>
+          </div>
+          <div class="sidebar-footer">
+            <strong style="color: #23415f">PuthiFlow</strong><br />
+            Secure local PDF viewer &amp; editor.<br />
+            Forms, text, draw, highlight, signature, search.<br />
+            Unicode/Bangla font support.
+          </div>
+        </aside>
+        <div id="sidebar-scrim"></div>
+
+        <section id="viewer-wrap">
+          <div id="toolbar" role="toolbar" aria-label="PDF tools">
+            <div class="tool-group" role="group" aria-label="Page navigation">
+              <button class="tool-btn" id="btn-prev" type="button" aria-label="Previous page" title="Previous page (←)" disabled>
+                <span class="ico" aria-hidden="true">◀</span>
+              </button>
+              <input class="zoom-label" id="page-input" type="number" min="1" value="0" title="Go to page" aria-label="Go to page" disabled />
+              <span class="zoom-label" id="page-indicator" aria-live="polite">0 / 0</span>
+              <button class="tool-btn" id="btn-next" type="button" aria-label="Next page" title="Next page (→)" disabled>
+                <span class="ico" aria-hidden="true">▶</span>
+              </button>
+            </div>
+
+            <div class="tool-group" role="group" aria-label="Zoom">
+              <button class="tool-btn" id="btn-zoom-out" type="button" aria-label="Zoom out" title="Zoom out (Ctrl+-)" disabled>
+                <span class="ico" aria-hidden="true">−</span>
+              </button>
+              <span class="zoom-label" id="zoom-label">100%</span>
+              <button class="tool-btn" id="btn-zoom-in" type="button" aria-label="Zoom in" title="Zoom in (Ctrl++)" disabled>
+                <span class="ico" aria-hidden="true">+</span>
+              </button>
+              <button class="tool-btn" id="btn-fit" type="button" title="Fit page width (Ctrl+0)" disabled>
+                <span class="ico" aria-hidden="true">⤢</span><span class="label">Fit</span>
+              </button>
+            </div>
+
+            <div class="tool-group editor-only" id="group-editor-tools" role="group" aria-label="Editing tools" hidden>
+              <button class="tool-btn active" id="tool-select" type="button" disabled title="Select and move">
+                <span class="ico" aria-hidden="true">✥</span><span class="label">Select</span>
+              </button>
+              <button class="tool-btn" id="tool-text" type="button" disabled title="Add text (Unicode/Bangla)">
+                <span class="ico" aria-hidden="true">T</span><span class="label">Text</span>
+              </button>
+              <button class="tool-btn" id="tool-draw" type="button" disabled title="Draw freehand">
+                <span class="ico" aria-hidden="true">✎</span><span class="label">Draw</span>
+              </button>
+              <button class="tool-btn" id="tool-highlight" type="button" disabled title="Highlight text">
+                <span class="ico" aria-hidden="true">▨</span><span class="label">Highlight</span>
+              </button>
+              <button class="tool-btn" id="tool-underline" type="button" disabled title="Underline text">
+                <span class="ico" aria-hidden="true">U̲</span><span class="label">Underline</span>
+              </button>
+              <button class="tool-btn" id="tool-strikeout" type="button" disabled title="Strike out text">
+                <span class="ico" aria-hidden="true">✖</span><span class="label">Strike out</span>
+              </button>
+              <button class="tool-btn" id="tool-sign" type="button" disabled title="Draw a signature">
+                <span class="ico" aria-hidden="true">✍</span><span class="label">Sign</span>
+              </button>
+              <button class="tool-btn" id="tool-freetext" type="button" disabled title="Add sticky note">
+                <span class="ico" aria-hidden="true">📝</span><span class="label">Note</span>
+              </button>
+              <button class="tool-btn" id="tool-image" type="button" disabled title="Add image to page">
+                <span class="ico" aria-hidden="true">🖼</span><span class="label">Image</span>
+              </button>
+            </div>
+
+            <div class="tool-group editor-only" id="group-font" role="group" aria-label="Text font" hidden>
+              <select class="font-select" id="font-select" title="Text font (Unicode/Bangla supported)" aria-label="Text font" disabled>
+                <optgroup label="Bangla Unicode">
+                  <option value="Nirmala UI">Nirmala UI (Unicode)</option>
+                  <option value="Vrinda">Vrinda (Unicode)</option>
+                  <option value="Noto Sans Bengali">Noto Sans Bengali (Unicode)</option>
+                  <option value="Kalpurush">Kalpurush (Unicode)</option>
+                  <option value="SolaimanLipi">SolaimanLipi (Unicode)</option>
+                  <option value="Siyam Rupali">Siyam Rupali (Unicode)</option>
+                </optgroup>
+                <optgroup label="Bangla Bijoy (Legacy)">
+                  <option value="SutonnyMJ">SutonnyMJ (Bijoy)</option>
+                  <option value="SutonnyOMJ">SutonnyOMJ (Bijoy)</option>
+                  <option value="SutonnySushreeMJ">SutonnySushreeMJ (Bijoy)</option>
+                  <option value="TonnyBanglaMJ">TonnyBanglaMJ (Bijoy)</option>
+                </optgroup>
+                <optgroup label="General">
+                  <option value="Segoe UI">Segoe UI</option>
+                  <option value="Arial">Arial</option>
+                  <option value="Times New Roman">Times New Roman</option>
+                </optgroup>
+              </select>
+            </div>
+
+            <div class="tool-group" role="group" aria-label="Search">
+              <div id="search-box">
+                <input id="search-input" type="text" placeholder="Search text…" aria-label="Search text" disabled />
+                <button class="tool-btn" id="btn-search-prev" type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled>↑</button>
+                <button class="tool-btn" id="btn-search-next" type="button" aria-label="Next match" title="Next match (Enter)" disabled>↓</button>
+                <span id="search-count" aria-live="polite"></span>
+              </div>
+            </div>
+
+            <div class="tool-group" role="group" aria-label="Document">
+              <button class="tool-btn" id="btn-print" type="button" title="Print (Ctrl+P)" disabled>
+                <span class="ico" aria-hidden="true">⎙</span><span class="label">Print</span>
+              </button>
+              <button class="tool-btn" id="btn-close-doc" type="button" title="Close document" disabled>
+                <span class="ico" aria-hidden="true">✕</span><span class="label">Close</span>
+              </button>
+            </div>
+
+            <div id="file-name">No document open</div>
+          </div>
+
+          <div id="viewer-host">
+            <div id="viewerContainer">
+              <div id="viewer" class="pdfViewer"></div>
+            </div>
+            <div id="loading" aria-live="polite">
+              <div class="loading-card">
+                <div class="orbit" aria-hidden="true"></div>
+                <span id="loading-text">Working…</span>
+                <div class="loading-track" aria-hidden="true">
+                  <div class="loading-fill"></div>
+                </div>
+              </div>
+            </div>
+            <div class="empty-state" id="empty-state">
+              <div class="empty-card">
+                <div class="empty-icon">📄</div>
+                <h2>Open a PDF or an image</h2>
+                <p>
+                  View, fill forms, add text notes, draw, highlight, sign, search, combine files,
+                  organise pages, add images and save everything locally. PNG, JPG, WebP, GIF, BMP
+                  and AVIF images can be turned into a PDF too. Unicode text (Bangla/English etc.)
+                  is supported.
+                </p>
+                <div class="empty-actions">
+                  <button class="btn-primary" id="btn-open-empty" type="button">Open file</button>
+                  <button class="btn-secondary" id="btn-images-empty" type="button">Images to PDF</button>
+                  <button class="btn-secondary" id="btn-sample-empty" type="button">Try a sample</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <footer id="statusbar">
+            <div>Page <strong id="page-current">0</strong> of <strong id="page-total">0</strong></div>
+            <div id="mode-indicator" aria-live="polite">View mode</div>
+            <div id="status-hint">Ctrl+O open · Ctrl+S save · Ctrl+F search · Ctrl+E editor</div>
+            <div id="status-text">Ready</div>
+          </footer>
+        </section>
+      </div>
     </div>
-  </div>
 
-  <div class="modal-backdrop" id="sig-modal">
-    <div class="modal">
-      <div class="modal-header">
-        <span>Draw Signature</span>
-        <button class="btn-secondary" id="sig-close" type="button">Close</button>
-      </div>
-      <div class="modal-body">
-        <p>Draw your signature below. It will be inserted into the PDF (you can move/resize after placing).</p>
-        <canvas id="sig-canvas" width="1000" height="360"></canvas>
-      </div>
-      <div class="note">Tip: Use mouse or touch. Click "Insert Signature" then click on the page to place.</div>
-      <div class="modal-actions">
-        <button class="btn-secondary" id="sig-clear" type="button">Clear</button>
-        <button class="btn-primary" id="sig-insert" type="button">Insert Signature</button>
+    <div class="modal-backdrop" id="choice-modal">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="choice-title">
+        <div class="modal-header">
+          <span id="choice-title">Confirm</span>
+          <button class="btn-secondary" id="choice-close" type="button">Close</button>
+        </div>
+        <div class="modal-body">
+          <p id="choice-message"></p>
+          <div class="choice-options" id="choice-options"></div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn-secondary" id="choice-cancel" type="button">Cancel</button>
+          <button class="btn-primary" id="choice-ok" type="button">Continue</button>
+        </div>
       </div>
     </div>
-  </div>
 
-  <input type="file" id="file-picker" accept="application/pdf,.pdf" />
-  <script type="module" src="./renderer.js"></script>
-</body>
+    <div class="modal-backdrop" id="sig-modal">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="sig-title">
+        <div class="modal-header">
+          <span id="sig-title">Draw Signature</span>
+          <button class="btn-secondary" id="sig-close" type="button">Close</button>
+        </div>
+        <div class="modal-body">
+          <p>Draw your signature below. It will be inserted into the PDF (you can move/resize after placing).</p>
+          <canvas id="sig-canvas" width="1000" height="360"></canvas>
+        </div>
+        <div class="note">Tip: use mouse or touch. Click “Insert Signature”, then paste it onto the page.</div>
+        <div class="modal-actions">
+          <button class="btn-secondary" id="sig-clear" type="button">Clear</button>
+          <button class="btn-primary" id="sig-insert" type="button">Insert Signature</button>
+        </div>
+      </div>
+    </div>
+
+    <aside id="update-panel" role="dialog" aria-labelledby="update-title" aria-live="polite">
+      <div class="update-head">
+        <strong id="update-title">Software update</strong>
+        <button class="update-close" id="update-close" type="button" aria-label="Dismiss update panel">×</button>
+      </div>
+      <p id="update-message">Checking for updates…</p>
+      <div class="update-progress" id="update-progress" hidden>
+        <div class="update-track"><div class="update-fill" id="update-fill"></div></div>
+        <span id="update-percent">0%</span>
+      </div>
+      <p id="update-error" hidden></p>
+      <div class="update-actions">
+        <button class="btn-secondary" id="update-later" type="button">Later</button>
+        <button class="btn-primary" id="update-action" type="button">Check now</button>
+      </div>
+    </aside>
+
+    <div id="toast" role="status" aria-live="polite"></div>
+
+    <input type="file" id="file-picker" accept="application/pdf,.pdf,image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif" />
+    <input type="file" id="image-picker" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif" multiple />
+    <script type="module" src="./renderer.js"></script>
+  </body>
 </html>
