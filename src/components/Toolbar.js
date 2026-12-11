@@ -15,9 +15,38 @@ const Toolbar = () => {
   };
 
   return (
-    <div style={{ padding: "10px", background: "#f5f5f5", display: "flex", alignItems: "center" }}>
-      <button onClick={handleOpen}>Open PDF</button>
-      {filePath && <span style={{ marginLeft: "10px" }}>Selected: {filePath}</span>}
+    <div
+      style={{
+        padding: "8px 16px",
+        background: "var(--pf-editor-font, #faf7f2)",
+        display: "flex",
+        alignItems: "center",
+        height: "44px",
+      }}
+    >
+      <button
+        onClick={handleOpen}
+        style={{
+          flexShrink: 0,
+          minWidth: "44px",
+          height: "44px",
+          marginRight: "8px",
+        }}
+      >
+        Open PDF
+      </button>
+      {filePath && (
+        <span
+          style={{
+            flexShrink: 0,
+            minWidth: "44px",
+            marginLeft: "8px",
+            color: "var(--pf-editor-font, #212529)",
+          }}
+        >
+          Selected: {filePath}
+        </span>
+      )}
     </div>
   );
 };

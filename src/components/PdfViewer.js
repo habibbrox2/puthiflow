@@ -92,7 +92,7 @@ const PdfViewer = () => {
     <div>
       <input type="file" accept="application/pdf,.pdf" onChange={handleFileChange} />
       {error ? (
-        <p role="alert" style={{ color: "#B42318", marginTop: 8 }}>
+        <p role="alert" style={{ color: "var(--pf-editor-font, #212529)", marginTop: 8 }}>
           {error}
         </p>
       ) : null}
