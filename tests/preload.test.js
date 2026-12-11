@@ -38,6 +38,7 @@ describe("exposed API surface", () => {
       "checkForUpdates",
       "chooseDirectory",
       "downloadUpdate",
+      "getMetadata",
       "getPendingFile",
       "getSamplePdf",
       "getShellIntegration",
@@ -48,10 +49,12 @@ describe("exposed API surface", () => {
       "openFileDialog",
       "readFileBuffer",
       "readImageBuffer",
+      "runOCR",
       "saveImage",
       "saveImages",
       "saveJson",
       "savePdf",
+      "setMetadata",
       "setShellIntegration",
     ]);
   });

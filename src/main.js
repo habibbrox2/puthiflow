@@ -532,140 +532,175 @@ handleIpc("puthiflow:save-json", async (event, payload) => {
   return { canceled: false, filePath: target };
 });
 
-handleIpc("puthiflow:run-ocr", async (event, { bytes, langs = ["eng"] }) => {
-  const { createWorker } = require("tesseract.js");
-  const doc = await PDFDocument.load(bytes);
-  const pageCount = doc.getPageCount();
-  const worker = await createWorker(...langs);
+/* ------------------------------------------------------------------ */
+/* OCR                                                                 */
+/* ------------------------------------------------------------------ */
+// Rasterisation belongs to the renderer (pdf.js and canvas only exist there);
+// this process owns tesseract.js, which needs Node. Pages arrive as PNG bytes
+// and go back as plain text plus the block geometry the viewer positions with.
 
-  const results = [];
-  for (let i = 1; i <= pageCount; i++) {
-    const page = doc.getPage(i);
-    const viewport = page.getViewport({ scale: 2 });
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.ceil(viewport.width));
-    canvas.height = Math.max(1, Math.ceil(viewport.height));
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Canvas context unavailable on page " + i);
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    await page.render({ canvasContext: context, viewport }).promise;
+const MAX_OCR_PAGES = 500;
+const MAX_OCR_IMAGE_BYTES = 32 * 1024 * 1024;
+const OCR_LANG_RE = /^[a-z0-9_+-]{1,32}$/i;
 
-    const { data } = await worker.recognize(
-      canvas,
-      {},
-      { text: true, blocks: true }
-    );
-
-    let fullText = "";
-    let bestConfidence = 0;
-    if (data.blocks && data.blocks.length) {
-      for (const block of data.blocks) {
-        if (block.paragraphs) {
-          for (const para of block.paragraphs) {
-            if (para.lines) {
-              for (const line of para.lines) {
-                if (line.words) {
-                  for (const word of line.words) {
-                    fullText += word.text + " ";
-                    if (word.confidence && word.confidence > bestConfidence) {
-                      bestConfidence = word.confidence;
-                    }
-                  }
-                }
-                fullText += line.text && line.text !== "" ? line.text + " " : "";
-              }
-            }
-            if (para.text && para.text !== "") {
-              fullText += para.text + " ";
-            }
-          }
+/** Flattens tesseract's block tree into plain lines plus a 0..1 confidence. */
+function readOcrOutput(data) {
+  const lines = [];
+  let best = 0;
+  for (const block of (data && data.blocks) || []) {
+    for (const paragraph of block.paragraphs || []) {
+      for (const line of paragraph.lines || []) {
+        if (line && typeof line.text === "string" && line.text.trim()) {
+          lines.push(line.text.trim());
         }
-        if (block.text && block.text !== "") {
-          fullText += block.text + " ";
+        for (const word of (line && line.words) || []) {
+          if (typeof word.confidence === "number" && word.confidence > best) {
+            best = word.confidence;
+          }
         }
       }
     }
-    if (!fullText.trim()) fullText = data.text || "";
+  }
+  return {
+    text: lines.join("\n").trim() || ((data && data.text) || "").trim(),
+    confidence: best / 100,
+  };
+}
 
-    results.push({
-      page: i,
-      ocrText: fullText.trim(),
-      blocks: data.blocks || [],
-      confidence: bestConfidence / 100,
-    });
+async function ocrPages(pages, langs) {
+  const { createWorker } = require("tesseract.js");
+  const worker = await createWorker(langs);
+  try {
+    const results = [];
+    for (const { page, bytes } of pages) {
+      const { data } = await worker.recognize(bytes, {}, { text: true, blocks: true });
+      const { text, confidence } = readOcrOutput(data);
+      results.push({
+        page,
+        ocrText: text,
+        blocks: (data && data.blocks) || [],
+        confidence,
+      });
+    }
+    return results;
+  } finally {
+    await worker.terminate();
+  }
+}
+
+handleIpc("puthiflow:run-ocr", async (event, payload) => {
+  const images = payload && Array.isArray(payload.images) ? payload.images : null;
+  if (!images || !images.length) throw new Error("No page images supplied.");
+  if (images.length > MAX_OCR_PAGES) {
+    throw new Error(`At most ${MAX_OCR_PAGES} pages can be OCR'd in one pass.`);
   }
 
-  await worker.terminate();
-  return results;
+  const requested = (Array.isArray(payload.langs) ? payload.langs : []).filter(
+    (lang) => typeof lang === "string" && OCR_LANG_RE.test(lang)
+  );
+  const langs = [...new Set(requested.length ? requested : ["eng"])];
+
+  const pages = images.map((image) => {
+    const raw = image && image.bytes;
+    if (!image || !Number.isInteger(image.page) || image.page < 1) {
+      throw new Error("Invalid page image.");
+    }
+    if (
+      !(raw instanceof Uint8Array) &&
+      !(raw instanceof ArrayBuffer) &&
+      !Array.isArray(raw)
+    ) {
+      throw new Error(`Page ${image.page} has no image data.`);
+    }
+    const bytes = toBuffer(raw);
+    if (!bytes.length) throw new Error(`Page ${image.page} has no image data.`);
+    if (bytes.length > MAX_OCR_IMAGE_BYTES) {
+      throw new Error(`Page ${image.page} is too large to OCR.`);
+    }
+    return { page: image.page, bytes };
+  });
+
+  return ocrPages(pages, langs);
 });
 
-handleIpc("puthiflow:get-metadata", async (event) => {
-  if (!state.pdfDoc) throw new Error("No document open.");
-  const meta = await state.pdfDoc.getMetadata();
+/* ------------------------------------------------------------------ */
+/* Document properties                                                 */
+/* ------------------------------------------------------------------ */
+// pdf-lib lives in this process (renderer stays on the vendored bundle), so
+// reading and writing the info dictionary is a plain bytes-in/bytes-out call.
+
+const MAX_METADATA_SOURCE_BYTES = 128 * 1024 * 1024;
+const MAX_METADATA_CHARS = 4096;
+const METADATA_TEXT_FIELDS = ["title", "author", "subject", "keywords"];
+const METADATA_SETTERS = {
+  title: "setTitle",
+  author: "setAuthor",
+  subject: "setSubject",
+};
+
+function assertMetadataSource(bytes) {
+  if (!isValidPdfBytes(bytes)) throw new Error("No valid PDF data supplied.");
+  const length = bytes.byteLength === undefined ? bytes.length : bytes.byteLength;
+  if (length > MAX_METADATA_SOURCE_BYTES) {
+    throw new Error("This PDF is too large to edit its properties.");
+  }
+}
+
+function metadataText(value, field) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw new Error(`${field} must be text.`);
+  return value.slice(0, MAX_METADATA_CHARS);
+}
+
+handleIpc("puthiflow:get-metadata", async (event, payload) => {
+  const bytes = payload && payload.bytes;
+  assertMetadataSource(bytes);
+  const { PDFDocument } = require("pdf-lib");
+  const doc = await PDFDocument.load(toBuffer(bytes), { ignoreEncryption: true });
+  const text = (value) => (typeof value === "string" ? value : "");
+  const date = (value) =>
+    value instanceof Date && !Number.isNaN(value.getTime()) ? value.toISOString() : "";
   return {
-    title: meta.title || "",
-    author: meta.author || "",
-    subject: meta.subject || "",
-    keywords: meta.keywords || "",
+    title: text(doc.getTitle()),
+    author: text(doc.getAuthor()),
+    subject: text(doc.getSubject()),
+    keywords: text(doc.getKeywords()),
+    producer: text(doc.getProducer()),
+    creator: text(doc.getCreator()),
+    creationDate: date(doc.getCreationDate()),
+    modificationDate: date(doc.getModificationDate()),
   };
 });
 
-handleIpc("puthiflow:set-metadata", async (event, { title, author, subject, keywords }) => {
-  if (!state.pdfDoc) throw new Error("No document open.");
-  const meta = await state.pdfDoc.getMetadata();
-  if (title !== undefined) meta.title = title;
-  if (author !== undefined) meta.author = author;
-  if (subject !== undefined) meta.subject = subject;
-  if (keywords !== undefined) meta.keywords = keywords;
-  await state.pdfDoc.setMetadata(meta);
-  return { success: true };
+handleIpc("puthiflow:set-metadata", async (event, payload) => {
+  const { bytes, metadata } = payload || {};
+  assertMetadataSource(bytes);
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+    throw new Error("No document properties supplied.");
+  }
+  const { PDFDocument } = require("pdf-lib");
+  const doc = await PDFDocument.load(toBuffer(bytes), { ignoreEncryption: true });
+  let changed = 0;
+  for (const field of METADATA_TEXT_FIELDS) {
+    const value = metadataText(metadata[field], field);
+    if (value === null) continue;
+    if (field === "keywords") {
+      // pdf-lib stores Keywords as an array and joins it back with a space.
+      doc.setKeywords(value.split(/\s+/).filter(Boolean));
+    } else {
+      doc[METADATA_SETTERS[field]](value);
+    }
+    changed += 1;
+  }
+  if (!changed) throw new Error("No document properties supplied.");
+  return { bytes: await doc.save() };
 });
 
-handleIpc("puthiflow:batch-combine", async (event, { filePaths }) => {
-  if (!Array.isArray(filePaths) || !filePaths.length) throw new Error("No files selected.");
-  const api = window.puthiflowApi;
-  if (!api || !api.readFileBuffer) throw new Error("File access not available.");
-  showBusy(`Combining ${filePaths.length} files.`);
-  try {
-    const parts = [];
-    for (const fp of filePaths) {
-      if (!/\.pdf$/i.test(fp)) continue;
-      const data = await api.readFileBuffer(fp);
-      parts.push(bytesFromIpc(data));
-    }
-    if (parts.length < 2) throw new Error("No valid PDFs selected.");
-    const merged = parts.length === 1 ? parts[0] : await mergePdfs(parts[0], parts.slice(1));
-    return { canceled: false, bytes: merged };
-  } catch (err) {
-    throw new Error("Batch combine failed: " + (err && err.message ? err.message : err));
-  } finally {
-    hideBusy();
-  }
-});
-
-handleIpc("puthiflow:batch-convert-images", async (event, { filePaths, targetFolder }) => {
-  if (!Array.isArray(filePaths) || !filePaths.length) throw new Error("No files selected.");
-  const api = window.puthiflowApi;
-  if (!api || !api.readImageBuffer) throw new Error("Image access not available.");
-  showBusy(`Converting ${filePaths.length} images.`);
-  try {
-    const entries = [];
-    for (const fp of filePaths) {
-      if (!IMAGE_FILE_RE.test(fp)) continue;
-      const data = await api.readImageBuffer(fp);
-      const name = (data && data.name) || fp.split(/[\\/]/).pop();
-      entries.push(await prepareImageEntry(bytesFromIpc(data), name));
-    }
-    if (!entries.length) throw new Error("No supported images selected.");
-    const pdfBytes = await imagesToPdf(entries);
-    return { canceled: false, bytes: pdfBytes, folder: targetFolder };
-  } catch (err) {
-    throw new Error("Batch convert failed: " + (err && err.message ? err.message : err));
-  } finally {
-    hideBusy();
-  }
-});
+// Batch combining and image-to-PDF conversion deliberately have no IPC channel:
+// the renderer already owns that flow (`combineSelection` / `openImagesAsPdf`)
+// because it needs the pdf.js image decoders and the authorised
+// `readFileBuffer` / `readImageBuffer` reads. Keeping a second copy of it here
+// would mean duplicating decoder support this process does not have.
 
 // The renderer pulls the OS-supplied launch once its listeners exist, which
 // removes the ready-to-show / module-load race that silently dropped the file.

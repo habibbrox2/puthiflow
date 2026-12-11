@@ -7,6 +7,92 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+- **OCR text layer (M6)** — Forms → OCR rasterises each page in the viewer,
+  recognises the text with tesseract.js in the main process
+  (`puthiflow:run-ocr`), and lays it back over the pages as invisible text, so
+  scanned PDFs become searchable and selectable without changing how they look.
+- **Document properties (M7)** — read and write Title, Author, Subject and
+  Keywords through `puthiflow:get-metadata` / `puthiflow:set-metadata`.
+
+### Fixed
+- **CI lint gate** — `src/main.js` no longer carries renderer-only code that
+  broke `npm run lint` and failed the workflow.
+- **OCR no longer double-layers text** — pages that already have selectable
+  text are skipped, so search hits are not counted twice.
+- `setKeywords` now receives an array, as pdf-lib requires.
+- OCR line boxes are read from tesseract's `{x0,y0,x1,y1}` object form (the
+  array form is still accepted).
+
+### Removed
+- `puthiflow:batch-combine` / `puthiflow:batch-convert-images` IPC handlers —
+  they were renderer code copied into the main process and duplicated the
+  renderer's existing combine/import actions.
+
+---
+
+## [1.2.2] - 2026-12-11
+
+### Note
+Cut from `9b2fc0aa`. Source is identical to v1.1.0 apart from the version
+number. See v1.2.0 for why.
+
+---
+
+## [1.2.1] - 2026-12-11
+
+### Note
+Cut from `9b2fc0aa`. Source is identical to v1.1.0 apart from the version
+number. See v1.2.0 for why.
+
+---
+
+## [1.2.0] - 2026-12-10
+
+### Note
+This tag and the two that follow (v1.2.1, v1.2.2) were cut from `9b2fc0aa`,
+the M5 merge, and differ from v1.1.0 only in `package.json` version. The
+M6/M7 source (OCR, document properties) was committed to `main` afterwards in
+`7578a9b9`, so **these three releases do not contain those features** even
+though their version numbers suggest they do. The features ship in v1.3.0.
+
+---
+
+## [1.1.0] - 2026-12-10
+
+### Added
+- **Editor mode separation (M4)** — distinct view/editor modes with a
+  dedicated editor toolbar.
+- **Editor tools** — detect text zones and place editable text overlays,
+  on-page image stamps with resize and rotation, sidebar tool panel.
+- **Forms and signature (M5)** — detect form fields, fill them, export field
+  data to JSON, flatten a form, and place a signature over the page
+  (`src/form-fields.js`, `src/pdf-ops.js`).
+- **Release automation** — single-run, main-only production release workflow
+  producing the NSIS installer, portable ZIP, updater metadata and checksums.
+
+### Security
+- Documented which GitHub rulesets this user-owned repository can actually
+  enforce.
+
+---
+
+## [1.0.1] - 2026-12-10
+
+### Added
+- Text-zone detection and editable text overlays.
+- On-page image stamp handles with resize and rotation.
+- Editor tools moved to the right sidebar.
+
+### Fixed
+- Release workflow: baseline version normalization, resuming tagged releases,
+  versioning from the latest tag, explicit confirmation of protected refs,
+  safe refresh of untagged branches after `main` advances.
+
+---
+
 ## [1.0.0] - 2026-12-09
 
 ### 🎉 Initial Release

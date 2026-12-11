@@ -53,27 +53,42 @@ const api = {
     return ipcRenderer.invoke("puthiflow:save-json", { defaultPath, text });
   },
 
-  runOCR: async (bytes, options = {}) => {
-    const { defaultPath, text } = options || {};
-    // The main process handler expects { bytes, langs }
-    return ipcRenderer.invoke("puthiflow:run-ocr", { bytes, langs: options.langs || ["eng"] });
+  runOCR: async (images, options = {}) => {
+    if (!Array.isArray(images) || images.length === 0) {
+      throw new Error("No page images supplied.");
+    }
+    const safeImages = images.map((image) => {
+      if (!image || !Number.isInteger(image.page) || image.page < 1) {
+        throw new Error("Invalid page image.");
+      }
+      if (
+        !(image.bytes instanceof Uint8Array) &&
+        !(image.bytes instanceof ArrayBuffer)
+      ) {
+        throw new Error("Invalid page image data.");
+      }
+      return { page: image.page, bytes: image.bytes };
+    });
+    const langs =
+      Array.isArray(options.langs) && options.langs.length ? options.langs : ["eng"];
+    return ipcRenderer.invoke("puthiflow:run-ocr", { images: safeImages, langs });
   },
 
-  getMetadata: async () => {
-    return ipcRenderer.invoke("puthiflow:get-metadata");
+  getMetadata: async (bytes) => {
+    if (!(bytes instanceof Uint8Array) && !(bytes instanceof ArrayBuffer)) {
+      throw new Error("Invalid PDF data.");
+    }
+    return ipcRenderer.invoke("puthiflow:get-metadata", { bytes });
   },
 
-  setMetadata: async (metadata) => {
-    if (typeof metadata !== "object") throw new Error("Invalid metadata.");
-    return ipcRenderer.invoke("puthiflow:set-metadata", metadata);
-  },
-
-  batchCombine: async (filePaths) => {
-    return ipcRenderer.invoke("puthiflow:batch-combine", { filePaths });
-  },
-
-  batchConvertImages: async (filePaths, targetFolder) => {
-    return ipcRenderer.invoke("puthiflow:batch-convert-images", { filePaths, targetFolder });
+  setMetadata: async (bytes, metadata) => {
+    if (!(bytes instanceof Uint8Array) && !(bytes instanceof ArrayBuffer)) {
+      throw new Error("Invalid PDF data.");
+    }
+    if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+      throw new Error("Invalid metadata.");
+    }
+    return ipcRenderer.invoke("puthiflow:set-metadata", { bytes, metadata });
   },
 
   getPendingFile: async () => {
