@@ -532,6 +532,141 @@ handleIpc("puthiflow:save-json", async (event, payload) => {
   return { canceled: false, filePath: target };
 });
 
+handleIpc("puthiflow:run-ocr", async (event, { bytes, langs = ["eng"] }) => {
+  const { createWorker } = require("tesseract.js");
+  const doc = await PDFDocument.load(bytes);
+  const pageCount = doc.getPageCount();
+  const worker = await createWorker(...langs);
+
+  const results = [];
+  for (let i = 1; i <= pageCount; i++) {
+    const page = doc.getPage(i);
+    const viewport = page.getViewport({ scale: 2 });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.ceil(viewport.width));
+    canvas.height = Math.max(1, Math.ceil(viewport.height));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Canvas context unavailable on page " + i);
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: context, viewport }).promise;
+
+    const { data } = await worker.recognize(
+      canvas,
+      {},
+      { text: true, blocks: true }
+    );
+
+    let fullText = "";
+    let bestConfidence = 0;
+    if (data.blocks && data.blocks.length) {
+      for (const block of data.blocks) {
+        if (block.paragraphs) {
+          for (const para of block.paragraphs) {
+            if (para.lines) {
+              for (const line of para.lines) {
+                if (line.words) {
+                  for (const word of line.words) {
+                    fullText += word.text + " ";
+                    if (word.confidence && word.confidence > bestConfidence) {
+                      bestConfidence = word.confidence;
+                    }
+                  }
+                }
+                fullText += line.text && line.text !== "" ? line.text + " " : "";
+              }
+            }
+            if (para.text && para.text !== "") {
+              fullText += para.text + " ";
+            }
+          }
+        }
+        if (block.text && block.text !== "") {
+          fullText += block.text + " ";
+        }
+      }
+    }
+    if (!fullText.trim()) fullText = data.text || "";
+
+    results.push({
+      page: i,
+      ocrText: fullText.trim(),
+      blocks: data.blocks || [],
+      confidence: bestConfidence / 100,
+    });
+  }
+
+  await worker.terminate();
+  return results;
+});
+
+handleIpc("puthiflow:get-metadata", async (event) => {
+  if (!state.pdfDoc) throw new Error("No document open.");
+  const meta = await state.pdfDoc.getMetadata();
+  return {
+    title: meta.title || "",
+    author: meta.author || "",
+    subject: meta.subject || "",
+    keywords: meta.keywords || "",
+  };
+});
+
+handleIpc("puthiflow:set-metadata", async (event, { title, author, subject, keywords }) => {
+  if (!state.pdfDoc) throw new Error("No document open.");
+  const meta = await state.pdfDoc.getMetadata();
+  if (title !== undefined) meta.title = title;
+  if (author !== undefined) meta.author = author;
+  if (subject !== undefined) meta.subject = subject;
+  if (keywords !== undefined) meta.keywords = keywords;
+  await state.pdfDoc.setMetadata(meta);
+  return { success: true };
+});
+
+handleIpc("puthiflow:batch-combine", async (event, { filePaths }) => {
+  if (!Array.isArray(filePaths) || !filePaths.length) throw new Error("No files selected.");
+  const api = window.puthiflowApi;
+  if (!api || !api.readFileBuffer) throw new Error("File access not available.");
+  showBusy(`Combining ${filePaths.length} files.`);
+  try {
+    const parts = [];
+    for (const fp of filePaths) {
+      if (!/\.pdf$/i.test(fp)) continue;
+      const data = await api.readFileBuffer(fp);
+      parts.push(bytesFromIpc(data));
+    }
+    if (parts.length < 2) throw new Error("No valid PDFs selected.");
+    const merged = parts.length === 1 ? parts[0] : await mergePdfs(parts[0], parts.slice(1));
+    return { canceled: false, bytes: merged };
+  } catch (err) {
+    throw new Error("Batch combine failed: " + (err && err.message ? err.message : err));
+  } finally {
+    hideBusy();
+  }
+});
+
+handleIpc("puthiflow:batch-convert-images", async (event, { filePaths, targetFolder }) => {
+  if (!Array.isArray(filePaths) || !filePaths.length) throw new Error("No files selected.");
+  const api = window.puthiflowApi;
+  if (!api || !api.readImageBuffer) throw new Error("Image access not available.");
+  showBusy(`Converting ${filePaths.length} images.`);
+  try {
+    const entries = [];
+    for (const fp of filePaths) {
+      if (!IMAGE_FILE_RE.test(fp)) continue;
+      const data = await api.readImageBuffer(fp);
+      const name = (data && data.name) || fp.split(/[\\/]/).pop();
+      entries.push(await prepareImageEntry(bytesFromIpc(data), name));
+    }
+    if (!entries.length) throw new Error("No supported images selected.");
+    const pdfBytes = await imagesToPdf(entries);
+    return { canceled: false, bytes: pdfBytes, folder: targetFolder };
+  } catch (err) {
+    throw new Error("Batch convert failed: " + (err && err.message ? err.message : err));
+  } finally {
+    hideBusy();
+  }
+});
+
 // The renderer pulls the OS-supplied launch once its listeners exist, which
 // removes the ready-to-show / module-load race that silently dropped the file.
 handleIpc("puthiflow:get-pending-file", async () => {

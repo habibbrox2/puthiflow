@@ -361,3 +361,107 @@ export async function flattenForm(bytes) {
     throw describeError(err);
   }
 }
+
+/**
+ * Runs Tesseract OCR on every page of a PDF.
+ * Renders each page to a 2× resolution canvas, then recognizes text.
+ *
+ * @param {Uint8Array|ArrayBuffer} bytes - PDF bytes
+ * @param {object} [options] - OCR options
+ * @param {string[]} [options.langs=['eng']] - Tesseract language(s)
+ * @returns {Promise<Array<{page: number, ocrText: string, blocks: Array<object}, confidence: number}>>}
+ */
+export async function runOCR(bytes, options = {}) {
+  const { langs = ["eng"] } = options;
+  const { createWorker } = require("tesseract.js");
+  const doc = await PDFDocument.load(toBytes(bytes));
+  const pageCount = doc.getPageCount();
+  const worker = await createWorker(...langs);
+
+  const results = [];
+  for (let i = 1; i <= pageCount; i++) {
+    const page = doc.getPage(i);
+    const viewport = page.getViewport({ scale: 2 });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.ceil(viewport.width));
+    canvas.height = Math.max(1, Math.ceil(viewport.height));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Canvas context unavailable on page " + i);
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: context, viewport }).promise;
+
+    const { data } = await worker.recognize(
+      canvas,
+      {},
+      { text: true, blocks: true }
+    );
+
+    // Build a simple OCR text string from blocks + paragraphs + lines + words
+    let fullText = "";
+    let bestConfidence = 0;
+    if (data.blocks && data.blocks.length) {
+      for (const block of data.blocks) {
+        if (block.paragraphs) {
+          for (const para of block.paragraphs) {
+            if (para.lines) {
+              for (const line of para.lines) {
+                if (line.words) {
+                  for (const word of line.words) {
+                    fullText += word.text + " ";
+                    if (word.confidence && word.confidence > bestConfidence) {
+                      bestConfidence = word.confidence;
+                    }
+                  }
+                }
+                fullText += line.text && line.text !== "" ? line.text + " " : "";
+              }
+            }
+            if (para.text && para.text !== "") {
+              fullText += para.text + " ";
+            }
+          }
+        }
+        if (block.text && block.text !== "") {
+          fullText += block.text + " ";
+        }
+      }
+    }
+    if (!fullText.trim()) fullText = data.text || "";
+
+    results.push({
+      page: i,
+      ocrText: fullText.trim(),
+      blocks: data.blocks || [],
+      confidence: bestConfidence / 100,
+    });
+  }
+
+  await worker.terminate();
+  return results;
+}
+
+/**
+ * Assembles a searchable PDF from OCR results.
+ * Each page gets the OCR text drawn on top as selectable text content.
+ *
+ * @param {Array<{page: number, ocrText: string, blocks: Array<object}, confidence: number}> ocrResults
+ * @param {{width: number, height: number}} pageSize - Physical page size in points (e.g. [595.28, 841.89] for A4 portrait)
+ * @returns {Promise<Uint8Array>} New PDF bytes with text layer
+ */
+export async function assembleSearchablePdf(ocrResults, pageSize = [595.28, 841.89]) {
+  const { PDFDocument, rgb } = require("pdf-lib");
+  const doc = await PDFDocument.create();
+
+  for (const r of ocrResults) {
+    const page = doc.addPage(pageSize);
+    page.drawText(r.ocrText, {
+      x: 50,
+      y: page.size.height - 50,
+      size: 12,
+      color: rgb(0, 0, 0),
+    });
+  }
+
+  return await doc.save();
+}

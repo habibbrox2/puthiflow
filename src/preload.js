@@ -53,6 +53,29 @@ const api = {
     return ipcRenderer.invoke("puthiflow:save-json", { defaultPath, text });
   },
 
+  runOCR: async (bytes, options = {}) => {
+    const { defaultPath, text } = options || {};
+    // The main process handler expects { bytes, langs }
+    return ipcRenderer.invoke("puthiflow:run-ocr", { bytes, langs: options.langs || ["eng"] });
+  },
+
+  getMetadata: async () => {
+    return ipcRenderer.invoke("puthiflow:get-metadata");
+  },
+
+  setMetadata: async (metadata) => {
+    if (typeof metadata !== "object") throw new Error("Invalid metadata.");
+    return ipcRenderer.invoke("puthiflow:set-metadata", metadata);
+  },
+
+  batchCombine: async (filePaths) => {
+    return ipcRenderer.invoke("puthiflow:batch-combine", { filePaths });
+  },
+
+  batchConvertImages: async (filePaths, targetFolder) => {
+    return ipcRenderer.invoke("puthiflow:batch-convert-images", { filePaths, targetFolder });
+  },
+
   getPendingFile: async () => {
     return ipcRenderer.invoke("puthiflow:get-pending-file");
   },
