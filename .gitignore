@@ -23,6 +23,9 @@ logs/
 /build/*
 !/build/installer.nsh
 
+# OCR language data downloaded by tesseract.js at runtime
+*.traineddata
+
 # Misc
 .DS_Store
 .vscode/

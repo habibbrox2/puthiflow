@@ -10,7 +10,7 @@
 //   yRatio    centre of the stamp: 0 = top edge, 1 = bottom edge (screen order)
 //   widthRatio / heightRatio are fractions of the unrotated page size
 //   rotation  degrees counter-clockwise about the stamp's centre
-import { PDFDocument, degrees } from "./vendor/pdf-lib/pdf-lib.esm.min.js";
+import { PDFDocument, StandardFonts, degrees, rgb } from "./vendor/pdf-lib/pdf-lib.esm.min.js";
 import { clampCenterForRotation } from "./editor-geometry.js";
 import {
   describeFormFields,
@@ -362,106 +362,88 @@ export async function flattenForm(bytes) {
   }
 }
 
-/**
- * Runs Tesseract OCR on every page of a PDF.
- * Renders each page to a 2× resolution canvas, then recognizes text.
- *
- * @param {Uint8Array|ArrayBuffer} bytes - PDF bytes
- * @param {object} [options] - OCR options
- * @param {string[]} [options.langs=['eng']] - Tesseract language(s)
- * @returns {Promise<Array<{page: number, ocrText: string, blocks: Array<object}, confidence: number}>>}
- */
-export async function runOCR(bytes, options = {}) {
-  const { langs = ["eng"] } = options;
-  const { createWorker } = require("tesseract.js");
-  const doc = await PDFDocument.load(toBytes(bytes));
-  const pageCount = doc.getPageCount();
-  const worker = await createWorker(...langs);
+/** Character ranges pdf-lib's WinAnsi standard fonts can encode. */
+const OCR_TEXT_RANGES = [
+  [0x20, 0x7e],
+  [0xa0, 0xff],
+  [0x2013, 0x2014],
+  [0x2018, 0x201d],
+  [0x2022, 0x2022],
+  [0x2026, 0x2026],
+];
 
-  const results = [];
-  for (let i = 1; i <= pageCount; i++) {
-    const page = doc.getPage(i);
-    const viewport = page.getViewport({ scale: 2 });
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.ceil(viewport.width));
-    canvas.height = Math.max(1, Math.ceil(viewport.height));
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Canvas context unavailable on page " + i);
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    await page.render({ canvasContext: context, viewport }).promise;
-
-    const { data } = await worker.recognize(
-      canvas,
-      {},
-      { text: true, blocks: true }
+/** Rewrites OCR output as one line of text the standard font can draw. */
+function ocrRunText(text) {
+  let out = "";
+  for (const char of String(text)) {
+    const code = char.codePointAt(0);
+    const keep = OCR_TEXT_RANGES.some(
+      ([from, to]) => code >= from && code <= to
     );
-
-    // Build a simple OCR text string from blocks + paragraphs + lines + words
-    let fullText = "";
-    let bestConfidence = 0;
-    if (data.blocks && data.blocks.length) {
-      for (const block of data.blocks) {
-        if (block.paragraphs) {
-          for (const para of block.paragraphs) {
-            if (para.lines) {
-              for (const line of para.lines) {
-                if (line.words) {
-                  for (const word of line.words) {
-                    fullText += word.text + " ";
-                    if (word.confidence && word.confidence > bestConfidence) {
-                      bestConfidence = word.confidence;
-                    }
-                  }
-                }
-                fullText += line.text && line.text !== "" ? line.text + " " : "";
-              }
-            }
-            if (para.text && para.text !== "") {
-              fullText += para.text + " ";
-            }
-          }
-        }
-        if (block.text && block.text !== "") {
-          fullText += block.text + " ";
-        }
-      }
-    }
-    if (!fullText.trim()) fullText = data.text || "";
-
-    results.push({
-      page: i,
-      ocrText: fullText.trim(),
-      blocks: data.blocks || [],
-      confidence: bestConfidence / 100,
-    });
+    out += keep ? char : " ";
   }
-
-  await worker.terminate();
-  return results;
+  return out.replace(/ {2,}/g, " ").trim();
 }
 
 /**
- * Assembles a searchable PDF from OCR results.
- * Each page gets the OCR text drawn on top as selectable text content.
+ * Lays recognised text back over the original pages as invisible text, so the
+ * document becomes searchable and selectable without changing how it looks.
  *
- * @param {Array<{page: number, ocrText: string, blocks: Array<object}, confidence: number}> ocrResults
- * @param {{width: number, height: number}} pageSize - Physical page size in points (e.g. [595.28, 841.89] for A4 portrait)
- * @returns {Promise<Uint8Array>} New PDF bytes with text layer
+ * Runs arrive already mapped into PDF user space by the viewer, because the
+ * viewer is the only place that knows how each page was rasterised (scale,
+ * rotation and all). `page` is a zero-based index; `y` is the baseline and
+ * `width` the width the line occupied on the page, which is what makes the
+ * selection highlight line up with the words the reader can see.
+ *
+ * @param {Uint8Array|ArrayBuffer} bytes - source PDF bytes
+ * @param {Array<{page: number, x: number, y: number, size: number, width?: number, text: string}>} runs
+ * @returns {Promise<Uint8Array>} PDF bytes carrying the invisible text layer
  */
-export async function assembleSearchablePdf(ocrResults, pageSize = [595.28, 841.89]) {
-  const { PDFDocument, rgb } = require("pdf-lib");
-  const doc = await PDFDocument.create();
+export async function addOcrTextLayer(bytes, runs) {
+  if (!Array.isArray(runs) || !runs.length) throw new Error("No OCR text supplied.");
+  const doc = await openPdf(bytes);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const pageCount = doc.getPageCount();
+  let placed = 0;
 
-  for (const r of ocrResults) {
-    const page = doc.addPage(pageSize);
-    page.drawText(r.ocrText, {
-      x: 50,
-      y: page.size.height - 50,
-      size: 12,
-      color: rgb(0, 0, 0),
-    });
+  for (const run of runs) {
+    if (!run || !Number.isInteger(run.page) || run.page < 0 || run.page >= pageCount) {
+      continue;
+    }
+    if (!Number.isFinite(run.x) || !Number.isFinite(run.y)) continue;
+    const text = ocrRunText(run.text);
+    if (!text) continue;
+
+    // Prefer the width the line really had on the page: it beats guessing the
+    // size from the box height, and keeps the highlight over the right words.
+    let size = Number.isFinite(run.size) ? Math.min(Math.max(run.size, 4), 200) : 12;
+    if (Number.isFinite(run.width) && run.width > 0) {
+      const atReference = font.widthOfTextAtSize(text, 100);
+      if (atReference > 0) {
+        size = Math.min(Math.max((run.width * 100) / atReference, 4), 200);
+      }
+    }
+
+    try {
+      doc.getPage(run.page).drawText(text, {
+        x: run.x,
+        y: run.y,
+        size,
+        font,
+        color: rgb(0, 0, 0),
+        opacity: 0,
+      });
+      placed += 1;
+    } catch {
+      // One run pdf-lib cannot lay out must not cost the rest of the page.
+      continue;
+    }
   }
 
-  return await doc.save();
+  if (!placed) throw new Error("None of the recognised text could be placed.");
+  try {
+    return await doc.save();
+  } catch (err) {
+    throw describeError(err);
+  }
 }

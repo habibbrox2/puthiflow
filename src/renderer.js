@@ -12,6 +12,7 @@ import {
 } from "./vendor/pdfjs/web/pdf_viewer.mjs";
 import {
   addImageStamp,
+  addOcrTextLayer,
   deletePage,
   flattenForm,
   imagesToPdf,
@@ -362,6 +363,7 @@ function updateUi() {
     el.textSize,
     el.textColor,
     el.formScan,
+    el.formOcr,
   ];
   for (const node of editorTools) {
     if (node) node.disabled = !hasDoc || !editing;
@@ -1067,6 +1069,191 @@ async function flattenFormDocument() {
     state.formFields = [];
     state.formScanned = true;
     renderFormPanel();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* OCR                                                                */
+/* ------------------------------------------------------------------ */
+
+/** Pages are rasterised at 2× so tesseract gets enough pixels to read. */
+const OCR_RENDER_SCALE = 2;
+/** tesseract's line box is a little taller than the glyphs it contains. */
+const OCR_LINE_HEIGHT_FACTOR = 1.3;
+/**
+ * A page with at least this many non-space characters already has a usable
+ * text layer. Such pages are left alone: layering OCR on top of native text
+ * would make every search hit count twice.
+ */
+const OCR_NATIVE_TEXT_MIN = 20;
+
+/** Pulls the drawable lines (text plus box) out of tesseract's block tree. */
+function ocrTextLines(blocks) {
+  const lines = [];
+  for (const block of Array.isArray(blocks) ? blocks : []) {
+    for (const paragraph of block.paragraphs || []) {
+      for (const line of paragraph.lines || []) {
+        if (!line || typeof line.text !== "string" || !line.text.trim()) continue;
+        const box = ocrLineBox(line.bbox);
+        if (box) lines.push({ box, text: line.text.trim() });
+      }
+    }
+  }
+  return lines;
+}
+
+/**
+ * tesseract reports a line's box as `{x0,y0,x1,y1}`; older output used a
+ * four-item array. Both are accepted so a version bump cannot silently
+ * disable the text layer.
+ */
+function ocrLineBox(bbox) {
+  if (Array.isArray(bbox) && bbox.length === 4) {
+    return bbox.every(Number.isFinite) ? bbox.slice() : null;
+  }
+  if (bbox && typeof bbox === "object") {
+    const box = [bbox.x0, bbox.y0, bbox.x1, bbox.y1];
+    return box.every(Number.isFinite) ? box : null;
+  }
+  return null;
+}
+
+/**
+ * Makes the open document searchable.
+ *
+ * Rendering has to happen here (pdf.js and canvas only exist in the renderer)
+ * while tesseract runs in the main process, so the pages are rasterised to PNG,
+ * shipped over IPC, and the recognised lines come back as geometry that is
+ * mapped through each page's viewport into PDF user space. The text is then
+ * laid over the original pages invisibly: nothing about the page changes
+ * visually, but search, selection and copy start working.
+ */
+async function runDocumentOcr() {
+  if (!state.pdfDoc) return;
+  const api = window.puthiflowApi;
+  if (!api || typeof api.runOCR !== "function") {
+    toast("OCR is not available in this build.");
+    return;
+  }
+
+  const token = state.loadToken;
+  showBusy("Preparing pages for OCR…");
+  try {
+    const source = await getWorkingBytes();
+    const doc = await pdfjsLib.getDocument({ data: source.slice() }).promise;
+    const images = [];
+    const viewports = new Map();
+    let alreadyTextual = 0;
+    try {
+      for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber += 1) {
+        setBusyText(`Rasterising page ${pageNumber} of ${doc.numPages}…`);
+        const page = await doc.getPage(pageNumber);
+
+        // Pages that already carry a text layer are skipped: OCRing them
+        // would stack a second copy of the same words and double every hit.
+        const content = await page.getTextContent();
+        const native = content.items
+          .map((item) => (item && item.str) || "")
+          .join("")
+          .replace(/\s+/g, "");
+        if (native.length >= OCR_NATIVE_TEXT_MIN) {
+          alreadyTextual += 1;
+          page.cleanup();
+          continue;
+        }
+
+        const viewport = page.getViewport({ scale: OCR_RENDER_SCALE });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.ceil(viewport.width));
+        canvas.height = Math.max(1, Math.ceil(viewport.height));
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("This page could not be rasterised.");
+        context.fillStyle = "#ffffff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: context, viewport }).promise;
+        images.push({
+          page: pageNumber,
+          bytes: await canvasToPngBytes(canvas),
+        });
+        viewports.set(pageNumber, viewport);
+        page.cleanup();
+      }
+    } finally {
+      await doc.destroy();
+    }
+
+    if (token !== state.loadToken) return;
+
+    if (!images.length) {
+      const message =
+        alreadyTextual > 0
+          ? "OCR not needed — every page already has selectable text"
+          : "OCR found no pages to process";
+      setStatus(message);
+      toast(
+        alreadyTextual > 0
+          ? "This PDF is already searchable."
+          : "No pages were available for OCR."
+      );
+      return;
+    }
+
+    setBusyText("Recognising text…");
+    const results = await api.runOCR(images, { langs: ["eng"] });
+    if (token !== state.loadToken) return;
+
+    const runs = [];
+    let characters = 0;
+    for (const result of Array.isArray(results) ? results : []) {
+      const viewport = viewports.get(result.page);
+      if (!viewport) continue;
+      characters += (result.ocrText || "").length;
+      for (const line of ocrTextLines(result.blocks)) {
+        const [x0, y0, x1, y1] = line.box;
+        const width = (x1 - x0) / OCR_RENDER_SCALE;
+        const height = (y1 - y0) / OCR_RENDER_SCALE;
+        const size = height / OCR_LINE_HEIGHT_FACTOR;
+        if (!(size > 0) || !(width > 0)) continue;
+        const [px, top] = viewport.convertToPdfPoint(x0, y0);
+        runs.push({
+          page: result.page - 1,
+          x: px,
+          y: top - size * 0.78,
+          size,
+          width,
+          text: line.text,
+        });
+      }
+    }
+
+    if (!runs.length) {
+      setStatus("OCR found no readable text in this PDF");
+      toast("No text was recognised — the pages may be too faint or too small.");
+      return;
+    }
+
+    setBusyText("Adding the text layer…");
+    const searchable = await addOcrTextLayer(source, runs);
+    if (token !== state.loadToken) return;
+    const ok = await loadPdfFromArrayBuffer(
+      toBytes(searchable),
+      state.fileName,
+      state.filePath
+    );
+    if (!ok) return;
+    markDirty(true);
+    const skipped = alreadyTextual
+      ? ` (${alreadyTextual} page${alreadyTextual === 1 ? "" : "s"} already had text and were left alone)`
+      : "";
+    const message = `OCR complete — ${characters} characters recognised${skipped}`;
+    setStatus(message);
+    toast(`${message}. Save to keep the text layer.`);
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err);
+    setStatus(`OCR failed: ${message}`);
+    toast(`Could not run OCR: ${message}`);
+  } finally {
+    hideBusy();
   }
 }
 
@@ -3122,6 +3309,7 @@ function bindUi() {
   el.formScan = $("form-scan");
   el.formExport = $("form-export");
   el.formFlatten = $("form-flatten");
+  el.formOcr = $("form-ocr");
   el.formSummary = $("form-summary");
   el.formFieldList = $("form-field-list");
   el.stampEditor = $("stamp-editor");
@@ -3233,6 +3421,7 @@ function bindUi() {
   on("form-scan", "click", () => scanFormFields({ fresh: true }));
   on("form-export", "click", () => exportFormJson());
   on("form-flatten", "click", () => flattenFormDocument());
+  on("form-ocr", "click", () => runDocumentOcr());
 
   el.searchInput.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
