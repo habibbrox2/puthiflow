@@ -17,8 +17,8 @@ const mockState = {
   docs: [],
   events: [],
   getDocument: jest.fn(),
-  openFileCallback: null,
-  updateCallback: null,
+  openFileCallback: jest.fn((...args) => args),
+  updateCallback: jest.fn((...args) => args),
   api: null,
 };
 
