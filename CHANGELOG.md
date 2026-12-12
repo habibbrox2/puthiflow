@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [1.3.0] - 2026-12-12
 
 ### Added
 - **Brand assets** — `puthiflow-banner.svg` (1600 × 480 banner) and
@@ -26,6 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scanned PDFs become searchable and selectable without changing how they look.
 - **Document properties (M7)** — read and write Title, Author, Subject and
   Keywords through `puthiflow:get-metadata` / `puthiflow:set-metadata`.
+- **Bengali OCR** — `ben.traineddata.gz` and `eng.traineddata.gz` now ship in
+  `assets/ocr/`, and the Forms panel has an OCR language picker (Bengali +
+  English by default). OCR reads the bundled files, so it needs no network
+  access and works in an offline install.
+- **Bengali text layer** — the invisible text that makes an OCR'd page
+  searchable is now built in the main process (`src/ocr-text-layer.js`) with
+  the bundled `NotoSansBengali-Regular.ttf`, and carries a ToUnicode map so a
+  reader extracts real Bengali instead of glyph ids. Bengali is laid out in
+  visual order, so a word whose letters are reordered on the page (for example
+  a vowel sign that moves before its consonant) may not match a text search.
 
 ### Changed
 - **CSS cleanup** — the responsive rules are one ladder that reads widest to

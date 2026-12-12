@@ -12,7 +12,6 @@ import {
 } from "./vendor/pdfjs/web/pdf_viewer.mjs";
 import {
   addImageStamp,
-  addOcrTextLayer,
   deletePage,
   flattenForm,
   imagesToPdf,
@@ -95,6 +94,40 @@ let toastTimer = null;
 let busyDepth = 0;
 let choiceResolve = null;
 let modeController = null;
+
+/*
+ * Last editor tool the user picked. It is saved only when the user clicks a
+ * tool and restored when Editor mode is entered, so programmatic resets (open,
+ * leave editor mode) never overwrite the user's choice.
+ */
+const EDITOR_TOOL_KEY = "pm-editor-tool";
+const RESTORABLE_TOOLS = new Set([
+  "select",
+  "text",
+  "draw",
+  "highlight",
+  "underline",
+  "strikeout",
+  "freetext",
+]);
+
+function rememberEditorTool(tool) {
+  if (!RESTORABLE_TOOLS.has(tool)) return;
+  try {
+    localStorage.setItem(EDITOR_TOOL_KEY, tool);
+  } catch (_) {
+    /* Storage can be blocked; remembering the tool is optional. */
+  }
+}
+
+function readEditorTool() {
+  try {
+    const saved = localStorage.getItem(EDITOR_TOOL_KEY);
+    return RESTORABLE_TOOLS.has(saved) ? saved : null;
+  } catch (_) {
+    return null;
+  }
+}
 
 const updatePanelState = {
   status: "idle",
@@ -221,6 +254,9 @@ function setWorkspaceMode(mode) {
 function toggleWorkspaceMode() {
   if (!modeController) return;
   modeController.toggleMode();
+  if (!isEditorMode() || !state.pdfDoc) return;
+  const saved = readEditorTool();
+  if (saved && saved !== state.editorMode) applyEditorMode(saved);
 }
 
 /* ------------------------------------------------------------------ */
@@ -364,6 +400,7 @@ function updateUi() {
     el.textColor,
     el.formScan,
     el.formOcr,
+    el.ocrLang,
   ];
   for (const node of editorTools) {
     if (node) node.disabled = !hasDoc || !editing;
@@ -435,8 +472,6 @@ function showEmpty() {
 
 function setActiveTool(tool) {
   state.editorMode = tool;
-  // Persist last-used tool across sessions
-  localStorage.setItem("pm-editor-tool", tool);
   if (tool !== "edittext") stopTextDetection({ silent: true });
   const tools = [
     ["select", el.toolSelect],
@@ -477,7 +512,7 @@ function setEditorMode(mode) {
   }
 }
 
-function applyEditorMode(tool) {
+function applyEditorMode(tool, { remember = false } = {}) {
   if (!pdfViewer || !state.pdfDoc) return;
   if (!isEditorMode()) {
     // Convenience: entering editor mode is safe (no dirty-state risk).
@@ -489,6 +524,7 @@ function applyEditorMode(tool) {
     }
   }
   setActiveTool(tool);
+  if (remember) rememberEditorTool(tool);
   const T = AnnotationEditorType;
 
   // Selection-dependent tools: prefer real DOM selection inside the viewer.
@@ -1130,6 +1166,13 @@ function ocrLineBox(bbox) {
  * laid over the original pages invisibly: nothing about the page changes
  * visually, but search, selection and copy start working.
  */
+/** Reads the language picker: "ben+eng" becomes ["ben", "eng"]. */
+function ocrSelectedLangs() {
+  const value = el.ocrLang && el.ocrLang.value ? el.ocrLang.value : "ben+eng";
+  const langs = value.split("+").filter(Boolean);
+  return langs.length ? langs : ["ben", "eng"];
+}
+
 async function runDocumentOcr() {
   if (!state.pdfDoc) return;
   const api = window.puthiflowApi;
@@ -1200,8 +1243,12 @@ async function runDocumentOcr() {
       return;
     }
 
-    setBusyText("Recognising text…");
-    const results = await api.runOCR(images, { langs: ["eng"] });
+    const langs = ocrSelectedLangs();
+    const langLabel = langs
+      .map((lang) => (lang === "ben" ? "Bengali" : lang === "eng" ? "English" : lang))
+      .join(" + ");
+    setBusyText(`Recognising text (${langLabel})…`);
+    const results = await api.runOCR(images, { langs });
     if (token !== state.loadToken) return;
 
     const runs = [];
@@ -1235,7 +1282,7 @@ async function runDocumentOcr() {
     }
 
     setBusyText("Adding the text layer…");
-    const searchable = await addOcrTextLayer(source, runs);
+    const searchable = toBytes((await api.addOcrTextLayer(source, runs)).bytes);
     if (token !== state.loadToken) return;
     const ok = await loadPdfFromArrayBuffer(
       toBytes(searchable),
@@ -3312,6 +3359,7 @@ function bindUi() {
   el.formExport = $("form-export");
   el.formFlatten = $("form-flatten");
   el.formOcr = $("form-ocr");
+  el.ocrLang = $("ocr-lang");
   el.formSummary = $("form-summary");
   el.formFieldList = $("form-field-list");
   el.stampEditor = $("stamp-editor");
@@ -3406,15 +3454,15 @@ function bindUi() {
     }
   });
 
-  on("tool-select", "click", () => applyEditorMode("select"));
-  on("tool-text", "click", () => applyEditorMode("text"));
-  on("tool-edittext", "click", () => applyEditorMode("edittext"));
-  on("tool-draw", "click", () => applyEditorMode("draw"));
-  on("tool-highlight", "click", () => applyEditorMode("highlight"));
-  on("tool-underline", "click", () => applyEditorMode("underline"));
-  on("tool-strikeout", "click", () => applyEditorMode("strikeout"));
+  on("tool-select", "click", () => applyEditorMode("select", { remember: true }));
+  on("tool-text", "click", () => applyEditorMode("text", { remember: true }));
+  on("tool-edittext", "click", () => applyEditorMode("edittext", { remember: true }));
+  on("tool-draw", "click", () => applyEditorMode("draw", { remember: true }));
+  on("tool-highlight", "click", () => applyEditorMode("highlight", { remember: true }));
+  on("tool-underline", "click", () => applyEditorMode("underline", { remember: true }));
+  on("tool-strikeout", "click", () => applyEditorMode("strikeout", { remember: true }));
   on("tool-sign", "click", () => applyEditorMode("signature"));
-  on("tool-freetext", "click", () => applyEditorMode("freetext"));
+  on("tool-freetext", "click", () => applyEditorMode("freetext", { remember: true }));
   on("tool-image", "click", () => startImageStamp());
   on("font-select", "change", () => applySelectedFont());
   on("text-size", "input", () => applyTextStyle(true));
@@ -3786,7 +3834,6 @@ async function init() {
   modeController = createModeController({
     isDirty: () => Boolean(state.dirty),
     onModeChange: (mode) => setWorkspaceMode(mode),
-    sticky: true,
   });
   setWorkspaceMode(MODE_VIEW);
 

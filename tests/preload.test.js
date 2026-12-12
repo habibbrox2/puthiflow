@@ -35,6 +35,7 @@ describe("exposed API surface", () => {
     const [name, exposed] = mockExpose.mock.calls[0];
     expect(name).toBe("puthiflowApi");
     expect(Object.keys(exposed).sort()).toEqual([
+      "addOcrTextLayer",
       "checkForUpdates",
       "chooseDirectory",
       "downloadUpdate",

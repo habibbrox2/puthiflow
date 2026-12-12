@@ -152,6 +152,7 @@ describe("window creation", () => {
 describe("IPC registration", () => {
   test("registers every channel the preload uses", () => {
     expect([...mockHandlers.keys()].sort()).toEqual([
+      "puthiflow:add-ocr-text-layer",
       "puthiflow:choose-directory",
       "puthiflow:get-metadata",
       "puthiflow:get-pending-file",

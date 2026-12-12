@@ -71,7 +71,7 @@ A lightweight, secure PDF viewer/editor that balances comprehensive editing feat
 - Source code in `src/` directory (Electron + React)
 - Brand assets in `assets/brand/`
 - Installer script: `PuthiFlow-Installer.nsi`
-- Sample PDFs: `test.pdf`, `test2.pdf`, `test3.pdf`, `test4.pdf`
+- Sample PDF: `test.pdf` (fallback sample for the app and `scripts/make-sample-pdf.mjs`)
 - Package configuration: `package.json`, `forge.config.js`
 - Test artifacts: `test-artifacts/`
 - Build configuration: `build/`

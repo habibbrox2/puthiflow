@@ -194,7 +194,7 @@ Corner radius is used sparingly and consistently.
 - Source code: `src/renderer.js` (primary UI logic), `src/components/{PdfViewer.js, Toolbar.js}`
 - Brand assets: `assets/brand/` (logo, ICO, BRAND_GUIDELINES.md)
 - Installer script: `PuthiFlow-Installer.nsi`
-- Sample PDFs: `test.pdf`, `test2.pdf`, `test3.pdf`, `test4.pdf` (used for UI testing)
+- Sample PDF: `test.pdf` (used for UI testing)
 - Package config: `package.json`, `forge.config.js` (defines platform, capabilities)
 - Test artifacts: `test-artifacts/` (screenshots, e2e results)
 - CSS custom property: `--pf-editor-font` (applied to `document.documentElement`)

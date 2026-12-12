@@ -10,7 +10,7 @@
 //   yRatio    centre of the stamp: 0 = top edge, 1 = bottom edge (screen order)
 //   widthRatio / heightRatio are fractions of the unrotated page size
 //   rotation  degrees counter-clockwise about the stamp's centre
-import { PDFDocument, StandardFonts, degrees, rgb } from "./vendor/pdf-lib/pdf-lib.esm.min.js";
+import { PDFDocument, degrees } from "./vendor/pdf-lib/pdf-lib.esm.min.js";
 import { clampCenterForRotation } from "./editor-geometry.js";
 import {
   describeFormFields,
@@ -356,92 +356,6 @@ export async function flattenForm(bytes) {
       throw new Error("This PDF only has buttons or signatures; there is nothing to flatten.");
     }
     form.flatten();
-    return await doc.save();
-  } catch (err) {
-    throw describeError(err);
-  }
-}
-
-/** Character ranges pdf-lib's WinAnsi standard fonts can encode. */
-const OCR_TEXT_RANGES = [
-  [0x20, 0x7e],
-  [0xa0, 0xff],
-  [0x2013, 0x2014],
-  [0x2018, 0x201d],
-  [0x2022, 0x2022],
-  [0x2026, 0x2026],
-];
-
-/** Rewrites OCR output as one line of text the standard font can draw. */
-function ocrRunText(text) {
-  let out = "";
-  for (const char of String(text)) {
-    const code = char.codePointAt(0);
-    const keep = OCR_TEXT_RANGES.some(
-      ([from, to]) => code >= from && code <= to
-    );
-    out += keep ? char : " ";
-  }
-  return out.replace(/ {2,}/g, " ").trim();
-}
-
-/**
- * Lays recognised text back over the original pages as invisible text, so the
- * document becomes searchable and selectable without changing how it looks.
- *
- * Runs arrive already mapped into PDF user space by the viewer, because the
- * viewer is the only place that knows how each page was rasterised (scale,
- * rotation and all). `page` is a zero-based index; `y` is the baseline and
- * `width` the width the line occupied on the page, which is what makes the
- * selection highlight line up with the words the reader can see.
- *
- * @param {Uint8Array|ArrayBuffer} bytes - source PDF bytes
- * @param {Array<{page: number, x: number, y: number, size: number, width?: number, text: string}>} runs
- * @returns {Promise<Uint8Array>} PDF bytes carrying the invisible text layer
- */
-export async function addOcrTextLayer(bytes, runs) {
-  if (!Array.isArray(runs) || !runs.length) throw new Error("No OCR text supplied.");
-  const doc = await openPdf(bytes);
-  const font = await doc.embedFont(StandardFonts.Helvetica);
-  const pageCount = doc.getPageCount();
-  let placed = 0;
-
-  for (const run of runs) {
-    if (!run || !Number.isInteger(run.page) || run.page < 0 || run.page >= pageCount) {
-      continue;
-    }
-    if (!Number.isFinite(run.x) || !Number.isFinite(run.y)) continue;
-    const text = ocrRunText(run.text);
-    if (!text) continue;
-
-    // Prefer the width the line really had on the page: it beats guessing the
-    // size from the box height, and keeps the highlight over the right words.
-    let size = Number.isFinite(run.size) ? Math.min(Math.max(run.size, 4), 200) : 12;
-    if (Number.isFinite(run.width) && run.width > 0) {
-      const atReference = font.widthOfTextAtSize(text, 100);
-      if (atReference > 0) {
-        size = Math.min(Math.max((run.width * 100) / atReference, 4), 200);
-      }
-    }
-
-    try {
-      doc.getPage(run.page).drawText(text, {
-        x: run.x,
-        y: run.y,
-        size,
-        font,
-        color: rgb(0, 0, 0),
-        opacity: 0,
-      });
-      placed += 1;
-    } catch {
-      // One run pdf-lib cannot lay out must not cost the rest of the page.
-      continue;
-    }
-  }
-
-  if (!placed) throw new Error("None of the recognised text could be placed.");
-  try {
     return await doc.save();
   } catch (err) {
     throw describeError(err);

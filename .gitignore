@@ -26,6 +26,14 @@ logs/
 # OCR language data downloaded by tesseract.js at runtime
 *.traineddata
 
+# Local test scratch files. `test.pdf` stays tracked: the app falls back to
+# it and `scripts/make-sample-pdf.mjs` writes it.
+/*.txt
+/test[0-9]*.pdf
+/*.py
+!/generate_icon.py
+/tests/*.backup
+
 # Misc
 .DS_Store
 .vscode/

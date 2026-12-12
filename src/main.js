@@ -542,6 +542,13 @@ handleIpc("puthiflow:save-json", async (event, payload) => {
 const MAX_OCR_PAGES = 500;
 const MAX_OCR_IMAGE_BYTES = 32 * 1024 * 1024;
 const OCR_LANG_RE = /^[a-z0-9_+-]{1,32}$/i;
+/** Language data that ships in assets/ocr as <lang>.traineddata.gz. */
+const OCR_SUPPORTED_LANGS = new Set(["ben", "eng"]);
+// The installed app keeps the language data outside the asar archive, and
+// tesseract reads it from a Node worker thread, so point at the unpacked copy.
+const OCR_LANG_DIR = path
+  .join(__dirname, "..", "assets", "ocr")
+  .replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
 
 /** Flattens tesseract's block tree into plain lines plus a 0..1 confidence. */
 function readOcrOutput(data) {
@@ -568,8 +575,14 @@ function readOcrOutput(data) {
 }
 
 async function ocrPages(pages, langs) {
-  const { createWorker } = require("tesseract.js");
-  const worker = await createWorker(langs);
+  const { createWorker, OEM } = require("tesseract.js");
+  const worker = await createWorker(langs, OEM.LSTM_ONLY, {
+    langPath: OCR_LANG_DIR,
+    gzip: true,
+    // Read the bundled files fresh every time: no cache writes into a
+    // read-only install folder, and no download attempt.
+    cacheMethod: "none",
+  });
   try {
     const results = [];
     for (const { page, bytes } of pages) {
@@ -598,7 +611,8 @@ handleIpc("puthiflow:run-ocr", async (event, payload) => {
   const requested = (Array.isArray(payload.langs) ? payload.langs : []).filter(
     (lang) => typeof lang === "string" && OCR_LANG_RE.test(lang)
   );
-  const langs = [...new Set(requested.length ? requested : ["eng"])];
+  const supported = requested.filter((lang) => OCR_SUPPORTED_LANGS.has(lang));
+  const langs = [...new Set(supported.length ? supported : ["ben", "eng"])];
 
   const pages = images.map((image) => {
     const raw = image && image.bytes;
@@ -621,6 +635,24 @@ handleIpc("puthiflow:run-ocr", async (event, payload) => {
   });
 
   return ocrPages(pages, langs);
+});
+
+/* ------------------------------------------------------------------ */
+/* OCR text layer                                                      */
+/* ------------------------------------------------------------------ */
+const OCR_FONT_PATH = path.join(__dirname, "..", "assets", "fonts", "NotoSansBengali-Regular.ttf");
+const MAX_OCR_LAYER_BYTES = 256 * 1024 * 1024;
+
+handleIpc("puthiflow:add-ocr-text-layer", async (event, payload) => {
+  const { bytes, runs } = payload || {};
+  if (!isValidPdfBytes(bytes)) throw new Error("No valid PDF data supplied.");
+  const sourceLength = bytes.byteLength === undefined ? bytes.length : bytes.byteLength;
+  if (sourceLength > MAX_OCR_LAYER_BYTES) {
+    throw new Error("This PDF is too large to add an OCR text layer.");
+  }
+  if (!Array.isArray(runs) || !runs.length) throw new Error("No OCR text supplied.");
+  const { addOcrTextLayer } = require("./ocr-text-layer");
+  return { bytes: await addOcrTextLayer(toBuffer(bytes), runs, { fontPath: OCR_FONT_PATH }) };
 });
 
 /* ------------------------------------------------------------------ */

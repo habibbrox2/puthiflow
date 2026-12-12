@@ -70,8 +70,36 @@ const api = {
       return { page: image.page, bytes: image.bytes };
     });
     const langs =
-      Array.isArray(options.langs) && options.langs.length ? options.langs : ["eng"];
+      Array.isArray(options.langs) && options.langs.length
+        ? options.langs
+        : ["ben", "eng"];
     return ipcRenderer.invoke("puthiflow:run-ocr", { images: safeImages, langs });
+  },
+
+  addOcrTextLayer: async (bytes, runs) => {
+    if (!(bytes instanceof Uint8Array) && !(bytes instanceof ArrayBuffer)) {
+      throw new Error("Invalid PDF data.");
+    }
+    if (!Array.isArray(runs) || runs.length === 0) {
+      throw new Error("No OCR text supplied.");
+    }
+    const safeRuns = runs.map((run) => {
+      if (!run || !Number.isInteger(run.page) || run.page < 0) {
+        throw new Error("Invalid OCR line.");
+      }
+      if (typeof run.text !== "string" || !run.text.trim()) {
+        throw new Error("Invalid OCR line.");
+      }
+      return {
+        page: run.page,
+        x: Number(run.x),
+        y: Number(run.y),
+        size: Number(run.size),
+        width: Number(run.width),
+        text: run.text,
+      };
+    });
+    return ipcRenderer.invoke("puthiflow:add-ocr-text-layer", { bytes, runs: safeRuns });
   },
 
   getMetadata: async (bytes) => {

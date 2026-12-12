@@ -465,6 +465,38 @@ describe("document lifecycle", () => {
     expect(mockState.viewer.editorMode).toBe(0);
   });
 
+  test("OCR language picker offers Bengali and wakes up in Editor mode", async () => {
+    const picker = $("ocr-lang");
+    expect([...picker.options].map((option) => option.value)).toEqual([
+      "ben+eng",
+      "ben",
+      "eng",
+    ]);
+    expect(picker.value).toBe("ben+eng");
+    enterEditorMode();
+    await flush();
+    expect(picker.disabled).toBe(false);
+  });
+
+  test("remembers the last picked tool and restores it on the next Editor session", async () => {
+    click("tool-draw");
+    expect(window.localStorage.getItem("pm-editor-tool")).toBe("draw");
+
+    // Leaving Editor mode resets the active tool, not the saved choice.
+    click("btn-mode-toggle");
+    await flush();
+    expect($("mode-indicator").textContent).toMatch(/View mode/i);
+
+    click("btn-mode-toggle");
+    await flush();
+    expect($("mode-indicator").textContent).toMatch(/Editor mode/i);
+    expect(mockState.viewer.editorMode).toBe(15);
+
+    // Open resets the active tool but keeps the memory for next time.
+    await openDoc("remember.pdf", 1);
+    expect(window.localStorage.getItem("pm-editor-tool")).toBe("draw");
+  });
+
   test("search dispatches a single, correctly typed find event", () => {
     mockState.events.length = 0;
     $("search-input").value = "hello";
