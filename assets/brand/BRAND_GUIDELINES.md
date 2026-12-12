@@ -33,6 +33,33 @@ The mark combines an open book with upward-flowing page shapes. It represents re
 - Do not stretch, recolor, rotate, add shadows, or place on low-contrast backgrounds.
 - Preserve the original SVG files as the canonical vector masters.
 
+## Banner
+- File: `assets/brand/puthiflow-banner.svg` (1600 × 480).
+- Use it for the README hero, release notes and store listings.
+- Keep the left third free of extra marks; the logo lockup sits there.
+- The banner is static. Use the animated logo when the surface needs movement.
+
+## Animated logo
+- File: `assets/brand/puthiflow-logo-animated.svg` (1120 × 300, same lockup as the light wordmark).
+- Motion: a soft glow behind the mark, a light sweep across the mark, and a slow float on the page shapes.
+- The file carries its own CSS animation and stops on `prefers-reduced-motion: reduce`.
+- Place it in the empty state, launch and help screens. Do not loop it in the top bar.
+- Do not redraw the lockup; edit the motion only inside this file.
+
+## UI icon set
+- One sprite lives at the top of `src/index.html`: `<svg id="pf-icon-sprite">`. Every glyph in the window comes from it, including the top bar (menu, refresh, file, folder, save).
+- 33 symbols of 24 × 24, grouped in the sprite by job:
+  - Window chrome: `pf-menu`, `pf-refresh`
+  - Documents: `pf-folder`, `pf-file`, `pf-save`
+  - Page tools: `pf-merge`, `pf-plus`, `pf-minus`, `pf-swap`, `pf-trash`
+  - Images and export: `pf-image`, `pf-image-pdf`, `pf-pin`, `pf-export`, `pf-export-all`
+  - Editor tools: `pf-pointer`, `pf-select`, `pf-highlight`, `pf-underline`, `pf-strikeout`, `pf-draw`, `pf-text`, `pf-edit-text`, `pf-note`, `pf-sign`
+  - Navigation: `pf-print`, `pf-close`, `pf-chevron-left`, `pf-chevron-right`, `pf-chevron-up`, `pf-chevron-down`, `pf-fit`, `pf-rotate`
+- Use it as `<svg class="ico" aria-hidden="true"><use href="#pf-name"></use></svg>`.
+- Size comes from the class, not the symbol: `ico` 16px (top bar, toolbar), `si-ico` 17px (sidebar), `mi-ico` 18px in a 22px column (menu).
+- Stroke is 1.8px and follows `currentColor`; never hard-code a colour in an icon.
+- Do not use emoji as interface icons.
+
 ## Windows icon exports
 - Generator: `generate_icon.py` at the project root.
 - Source: `assets/brand/puthiflow-mark.svg`.

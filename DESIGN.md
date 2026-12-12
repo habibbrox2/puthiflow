@@ -57,10 +57,16 @@ The page container is the primary grid element. Key structural patterns:
 - **Tool group:** Horizontal row below toolbar when in editor mode; contains tool icons (select, text, draw, highlight, signature, image)
 - **Status bar:** Fixed height at bottom (24px); shows page info, zoom level, mode indicator, file name
 
-**Responsive breakpoints:**
-- **Wide (≥1200px):** Full sidebar visible, toolbar expands to accommodate extra tools
-- **Medium (768-1199px):** Sidebar collapsible via button; toolbar icons remain full width
-- **Narrow (<768px):** Sidebar hidden by default; tools accessible via overflow menu; page area takes full width
+**Responsive breakpoints (one ladder, widest first):**
+- **≥1440px:** wider sidebar (268px) and editor panel (320px); toolbar gets more air
+- **1201–1439px:** default sizes (240px sidebar, 292px editor panel)
+- **≤1200 / ≤1180px:** the file name shrinks, then the brand tagline hides
+- **≤1080px:** narrow sidebar (216px) and editor panel (264px)
+- **≤980px:** the sidebar becomes an overlay behind the hamburger button, tool labels hide
+- **≤900px:** the editor tools float over the page
+- **≤640px:** compact top bar and toolbar for phone-width windows
+
+The toolbar never scrolls sideways: tools wrap onto a second row, so no tool hides.
 
 **Spacing rhythm:** 8px base unit; vertical rhythm uses 4px increment for compact areas (form fields, tool icons) and 8px/16px for larger sections (page margins, sidebar padding).
 
@@ -127,6 +133,16 @@ Corner radius is used sparingly and consistently.
 - **Selection highlight:** When text is selected, a semi-transparent background appears behind the text cells
 - **Cursor:** `pointer` for tool icons, `text` for select mode on text, `crosshair` for draw mode
 - **Current page indicator:** Thick accent underline (`2px solid #5a4958`) under the current page number in the pagination control
+
+## Windows layout, overflow & stacking
+
+- **Window:** the app opens at 1180 × 800 and refuses to shrink below 900 × 640, so every rule above that floor must stay usable.
+- **Breakpoints:** one descending ladder, widest rule first: ≥1440px, ≤1200px, ≤1180px, ≤1080px, ≤980px, ≤900px, ≤640px, then `max-height: 760px`. The editor panel is 320px / 292px / 264px wide from wide to narrow.
+- **Overflow:** the window never scrolls as a whole (`html`, `body` and `#app` are `overflow: hidden`). Only `#viewerContainer`, `.sidebar-list`, `#editor-sidebar`, `.form-field-list`, `.menu` and `.modal` scroll. The toolbar wraps instead of scrolling, so the file name and zoom stay reachable.
+- **Long text:** the file name, the brand name and sidebar labels truncate with an ellipsis. A label never pushes a row wider.
+- **Stacking:** use the `--z-*` tokens only. Page canvas 1, empty state 20, loading 25, annotation overlays 30–32, scrim 35, sidebar 40, editor sidebar 45, top bar 50, menus 60, floating panels 70, modals 100, toast 120.
+- **Scrollbars:** 12px, thumb `#c7d5e5`, hover `#a7bcd4`, transparent track — the Windows look, not the Chromium default.
+- **Motion:** hover and active transitions are 140–160ms; panels and modals enter in 160–220ms. Every animation stops on `prefers-reduced-motion: reduce`.
 
 ## Do's and Don'ts
 

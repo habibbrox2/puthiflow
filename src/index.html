@@ -24,13 +24,43 @@
         --pf-radius-lg: 8px;
         --pf-shadow-ambient: 0 1px 0 rgba(0,0,0,0.04);
         --pf-shadow-focus: 0 0 0 2px #5a4958, 0 0 0 4px #faf7f2;
-        --pf-font-scale: 1.2x;
+        --pf-font-scale: 1.2;
         --pf-ease: cubic-bezier(0.4, 0, 0.2, 1);
         --pf-duration-fast: 150ms;
         --pf-duration-standard: 280ms;
         --pf-duration-slow: 350ms;
         --topbar-h: 56px;
         --sidebar-w: 240px;
+        --editor-sidebar-w: 292px;
+        /* Surfaces and lines the component rules already reference. */
+        --pf-surface: #ffffff;
+        --pf-surface-2: #f4f7fb;
+        --pf-line: #e3ebf3;
+        --pf-text: #212529;
+        --surface: var(--pf-surface);
+        --surface-2: var(--pf-surface-2);
+        --line: var(--pf-line);
+        --text: var(--pf-text);
+        --radius-sm: 6px;
+        --radius-lg: var(--pf-radius-lg);
+        --shadow-1: 0 1px 2px rgba(16, 32, 52, 0.08);
+        --shadow-2: 0 12px 28px rgba(16, 32, 52, 0.16);
+        /* One stacking scale for the whole window: never guess a z-index. */
+        --z-page: 1;
+        --z-empty: 20;
+        --z-loading: 25;
+        --z-annot: 30;
+        --z-annot-toolbar: 32;
+        --z-scrim: 35;
+        --z-sidebar: 40;
+        --z-editor-sidebar: 45;
+        --z-topbar: 50;
+        --z-menu: 60;
+        --z-panel: 70;
+        --z-modal: 100;
+        --z-toast: 120;
+        /* Windows: keep native scrollbars and form fields in the light scheme. */
+        color-scheme: light;
       }
       * {
         box-sizing: border-box;
@@ -61,7 +91,7 @@
       /* ---------- Top bar ---------- */
       #topbar {
         position: relative;
-        z-index: 40;
+        z-index: var(--z-topbar);
         flex: 0 0 auto;
         height: var(--topbar-h);
         display: flex;
@@ -94,6 +124,9 @@
         font-weight: 700;
         color: var(--pf-primary-accent);
         letter-spacing: 0.01em;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
       .brand .tag {
         font-size: 10.5px;
@@ -137,7 +170,6 @@
         transform: translateY(1px);
         transition: transform 0.06s var(--pf-ease);
       }
-      }
       .btn-ghost {
         background: rgba(90, 73, 88, 0.12);
         color: var(--pf-primary-accent);
@@ -152,18 +184,11 @@
         height: 36px;
         justify-content: center;
         background: transparent;
-        color: #fff;
+        color: var(--pf-text-primary);
         padding: 0;
       }
       .btn-icon:hover {
-        background: rgba(255, 255, 255, 0.14);
-      }
-      .btn-icon svg,
-      .btn-ghost svg,
-      .btn-primary svg {
-        width: 16px;
-        height: 16px;
-        flex: 0 0 auto;
+        background: rgba(90, 73, 88, 0.12);
       }
       #btn-sidebar {
         display: none;
@@ -183,9 +208,12 @@
         border-radius: var(--radius-lg);
         box-shadow: var(--shadow-2);
         padding: 6px;
-        z-index: 70;
+        z-index: var(--z-menu);
         display: none;
         color: var(--text);
+        /* A tall menu scrolls inside the window instead of getting cut off. */
+        max-height: calc(100vh - var(--topbar-h) - 24px);
+        overflow-y: auto;
       }
       .menu.open {
         display: block;
@@ -232,10 +260,7 @@
         cursor: default;
       }
       .menu-item .mi-ico {
-        width: 22px;
-        text-align: center;
         color: #4d7fae;
-        font-size: 14px;
       }
       .menu-item .kbd {
         margin-left: auto;
@@ -623,16 +648,10 @@
         padding: 8px 12px;
         background: linear-gradient(180deg, #ffffff, #fbfdff);
         border-bottom: 1px solid var(--line);
-        overflow-x: auto;
-        overflow-y: hidden;
-        scrollbar-width: thin;
-      }
-      #toolbar::-webkit-scrollbar {
-        height: 6px;
-      }
-      #toolbar::-webkit-scrollbar-thumb {
-        background: #d5e0ec;
-        border-radius: 6px;
+        /* Tools wrap onto a second row, so no tool hides behind a scrollbar. */
+        flex-wrap: wrap;
+        row-gap: 6px;
+        overflow: hidden;
       }
       .tool-group {
         display: flex;
@@ -768,6 +787,10 @@
         padding-left: 10px;
         font-size: 12px;
         color: #5b6d82;
+        /* A zero basis keeps the name on the first toolbar row; it then grows
+           into the free space and truncates instead of pushing a new row. */
+        flex: 1 1 0;
+        min-width: 0;
         max-width: 24%;
         white-space: nowrap;
         overflow: hidden;
@@ -848,6 +871,8 @@
         position: absolute;
         inset: 0;
         overflow: auto;
+        overscroll-behavior: contain;
+        scrollbar-gutter: stable;
         background: radial-gradient(circle at 30% 10%, #f2f6fa 0%, #e6ebf1 70%, #dfe5ec 100%);
       }
       #viewerContainer.stamp-mode {
@@ -864,7 +889,7 @@
         justify-content: center;
         padding: 24px;
         pointer-events: none;
-        z-index: 5;
+        z-index: var(--z-empty);
       }
       .empty-card {
         pointer-events: auto;
@@ -952,7 +977,7 @@
         justify-content: center;
         background: rgba(233, 237, 242, 0.68);
         backdrop-filter: blur(4px);
-        z-index: 25;
+        z-index: var(--z-loading);
       }
       #loading.on {
         display: flex;
@@ -1029,7 +1054,7 @@
         content: "";
         position: absolute;
         inset: 0;
-        z-index: 1;
+        z-index: var(--z-page);
         background: linear-gradient(100deg, #f5f8fb 28%, #e8f0f8 46%, #f5f8fb 64%);
         background-size: 220% 100%;
         animation: shimmer 1.25s ease-in-out infinite;
@@ -1082,7 +1107,7 @@
         border-radius: 14px;
         box-shadow: var(--shadow-2);
         padding: 14px 16px;
-        z-index: 190;
+        z-index: var(--z-panel);
         display: none;
         animation: update-in 0.22s ease;
       }
@@ -1191,7 +1216,7 @@
         font-size: 12.5px;
         box-shadow: var(--pf-shadow-ambient);
         transition: opacity 0.2s ease, transform 0.2s ease;
-        z-index: 200;
+        z-index: var(--z-toast);
         max-width: min(560px, 90vw);
         text-align: center;
       }
@@ -1208,7 +1233,7 @@
         display: none;
         align-items: center;
         justify-content: center;
-        z-index: 120;
+        z-index: var(--z-modal);
         padding: 20px;
         backdrop-filter: blur(4px);
       }
@@ -1289,7 +1314,7 @@
       .stamp-editor {
         position: absolute;
         inset: 0;
-        z-index: 6;
+        z-index: var(--z-annot);
         pointer-events: none;
       }
       .stamp-editor[hidden] {
@@ -1398,7 +1423,7 @@
       .text-zone {
         position: absolute;
         inset: 0;
-        z-index: 7;
+        z-index: var(--z-annot);
         pointer-events: none;
       }
       .text-zone[hidden] {
@@ -1421,7 +1446,7 @@
       }
       .text-zone-toolbar {
         position: absolute;
-        z-index: 8;
+        z-index: var(--z-annot-toolbar);
         min-width: 220px;
         max-width: 360px;
         padding: 8px 10px;
@@ -1566,7 +1591,128 @@
         display: none;
       }
 
-      /* ---------- Responsive ---------- */
+      /* ---------- Windows desktop polish ---------- */
+      *::-webkit-scrollbar {
+        width: 12px;
+        height: 12px;
+      }
+      *::-webkit-scrollbar-track,
+      *::-webkit-scrollbar-corner {
+        background: transparent;
+      }
+      *::-webkit-scrollbar-thumb {
+        background: #c7d5e5;
+        border: 3px solid transparent;
+        border-radius: 8px;
+        background-clip: content-box;
+      }
+      *::-webkit-scrollbar-thumb:hover {
+        background: #a7bcd4;
+        background-clip: content-box;
+      }
+      ::selection {
+        background: rgba(90, 73, 88, 0.2);
+      }
+      #topbar,
+      #toolbar,
+      #statusbar,
+      .brand,
+      .menu,
+      .sidebar-group {
+        user-select: none;
+      }
+      /* The status bar keeps one line even with a long status message. */
+      #statusbar > div {
+        flex: 0 0 auto;
+        white-space: nowrap;
+      }
+      #statusbar #status-text {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+      #viewer-wrap,
+      #viewer-host {
+        min-height: 0;
+      }
+      /* Sprite icons: one look for every glyph, the stroke follows the button colour. */
+      svg.ico,
+      svg.si-ico,
+      svg.mi-ico {
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        display: block;
+        flex: 0 0 auto;
+      }
+      /* Toolbar and top bar. */
+      svg.ico {
+        width: 16px;
+        height: 16px;
+      }
+      /* Sidebar rows. */
+      svg.si-ico {
+        width: 17px;
+        height: 17px;
+      }
+      /* Menu rows keep a fixed icon column so the labels line up. */
+      svg.mi-ico {
+        width: 18px;
+        height: 18px;
+        flex: 0 0 22px;
+      }
+      #pf-icon-sprite {
+        position: absolute;
+        width: 0;
+        height: 0;
+        overflow: hidden;
+      }
+      /* Long sidebar labels truncate instead of pushing the row wider. */
+      .sidebar-item .si-label {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .sidebar-brand {
+        color: #23415f;
+      }
+      .empty-logo {
+        display: block;
+        width: min(320px, 82%);
+        height: auto;
+        margin: 0 auto 14px;
+      }
+      .empty-tagline {
+        margin: -2px 0 10px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--pf-primary-accent);
+      }
+
+      /* ---------- Responsive: widest window first, then narrower ---------- */
+      @media (min-width: 1440px) {
+        :root {
+          --sidebar-w: 268px;
+        }
+        #editor-sidebar {
+          flex-basis: 320px;
+          width: 320px;
+        }
+        #toolbar {
+          gap: 10px;
+          padding: 9px 14px;
+        }
+        #file-name {
+          max-width: 28%;
+        }
+      }
+      @media (max-width: 1200px) {
+        #file-name {
+          max-width: 22%;
+        }
+      }
       @media (max-width: 1180px) {
         #file-name {
           max-width: 18%;
@@ -1579,26 +1725,22 @@
           width: 240px;
         }
       }
+      @media (max-width: 1080px) {
+        :root {
+          --sidebar-w: 216px;
+        }
+        #editor-sidebar {
+          flex-basis: 264px;
+          width: 264px;
+        }
+        #search-input {
+          width: 148px;
+        }
+      }
       @media (max-width: 980px) {
         :root {
           --sidebar-w: 210px;
         }
-        #search-input {
-          width: 140px;
-        }
-      }
-      @media (max-width: 900px) {
-        #editor-sidebar {
-          position: fixed;
-          right: 0;
-          top: var(--topbar-h);
-          bottom: 0;
-          width: min(300px, 86vw);
-          z-index: 55;
-          box-shadow: var(--shadow-2);
-        }
-      }
-      @media (max-width: 860px) {
         #btn-sidebar {
           display: inline-flex;
         }
@@ -1608,7 +1750,7 @@
           bottom: 0;
           left: 0;
           width: min(80vw, 286px);
-          z-index: 35;
+          z-index: var(--z-sidebar);
           transform: translateX(-102%);
           box-shadow: var(--shadow-2);
         }
@@ -1619,7 +1761,7 @@
           position: fixed;
           inset: var(--topbar-h) 0 0 0;
           background: rgba(8, 20, 36, 0.38);
-          z-index: 30;
+          z-index: var(--z-scrim);
           display: none;
         }
         #app.sidebar-open #sidebar-scrim {
@@ -1634,8 +1776,9 @@
         .tool-btn .label {
           display: none;
         }
+        /* Icon-only buttons keep a comfortable hit target. */
         .tool-btn {
-          padding: 12px 8px;
+          padding: 0 8px;
           min-height: 44px;
         }
         #editor-sidebar .tool-btn .label {
@@ -1646,6 +1789,18 @@
         }
         #status-hint {
           display: none;
+        }
+      }
+      /* Narrow windows: the editor tools float over the page. */
+      @media (max-width: 900px) {
+        #editor-sidebar {
+          position: fixed;
+          right: 0;
+          top: var(--topbar-h);
+          bottom: 0;
+          width: min(300px, 86vw);
+          z-index: var(--z-editor-sidebar);
+          box-shadow: var(--shadow-2);
         }
       }
       @media (max-width: 640px) {
@@ -1690,6 +1845,18 @@
           justify-content: center;
         }
       }
+      /* ---------- Short windows (the app floor is 900 x 640) ---------- */
+      @media (max-height: 760px) {
+        #toolbar {
+          padding: 6px 10px;
+        }
+        .editor-sidebar-header {
+          padding: 10px 12px 9px;
+        }
+        .editor-sidebar-section {
+          padding: 10px;
+        }
+      }
       @media (prefers-reduced-motion: reduce) {
         *,
         *::before,
@@ -1701,6 +1868,48 @@
     </style>
   </head>
   <body>
+    <!-- Icon sprite: every UI glyph in the app comes from this one set. -->
+    <svg id="pf-icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+      <!-- Window chrome -->
+      <symbol id="pf-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+      <symbol id="pf-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></symbol>
+      <!-- Documents -->
+      <symbol id="pf-folder" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h3.6l1.7 2H19a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+      <symbol id="pf-file" viewBox="0 0 24 24"><path d="M7 3.5h6.5L18 8v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M13.5 3.5V8H18M9 12.5h6M9 16h6"/></symbol>
+      <symbol id="pf-save" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/><path d="M8 4v6h8V4M8 20v-6h8v6"/></symbol>
+      <!-- Page tools -->
+      <symbol id="pf-merge" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="11" height="11" rx="2"/><rect x="9.5" y="9.5" width="11" height="11" rx="2"/></symbol>
+      <symbol id="pf-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="pf-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+      <symbol id="pf-swap" viewBox="0 0 24 24"><path d="M4 8h13l-3.5-3.5M20 16H7l3.5 3.5"/></symbol>
+      <symbol id="pf-trash" viewBox="0 0 24 24"><path d="M4.5 6.5h15M9.5 6.5V4.8a1.3 1.3 0 0 1 1.3-1.3h2.4a1.3 1.3 0 0 1 1.3 1.3v1.7M6.5 6.5l.8 12a1.5 1.5 0 0 0 1.5 1.4h6.4a1.5 1.5 0 0 0 1.5-1.4l.8-12M10 10.5v6M14 10.5v6"/></symbol>
+      <!-- Images and export -->
+      <symbol id="pf-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="9.5" r="1.6"/><path d="M4.5 17.5 9 13l3.5 3 3-2.5 4 3.5"/></symbol>
+      <symbol id="pf-image-pdf" viewBox="0 0 24 24"><path d="M7 3.5h6.5L18 8v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M13.5 3.5V8H18"/><circle cx="10.5" cy="12.5" r="1.1"/><path d="M8.5 18l2.2-2.4 1.6 1.6 1.6-1.4 1.6 2.2"/></symbol>
+      <symbol id="pf-pin" viewBox="0 0 24 24"><path d="M9 3.5h6l-1 5 3.5 3.5H5.5L9 8.5Z"/><path d="M12 15.5V21"/></symbol>
+      <symbol id="pf-rotate" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4.5V9h-4.5"/></symbol>
+      <symbol id="pf-export" viewBox="0 0 24 24"><path d="M12 4v10m0 0 3.5-3.5M12 14l-3.5-3.5"/><path d="M5 16v2.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V16"/></symbol>
+      <symbol id="pf-export-all" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><path d="M17 13.5v7M13.5 17h7"/></symbol>
+      <!-- Editor tools -->
+      <symbol id="pf-pointer" viewBox="0 0 24 24"><path d="M7 4.5 17.5 11l-4.4 1.3L10.6 18Z"/><path d="M14 14.5l4.5 4.5"/></symbol>
+      <symbol id="pf-select" viewBox="0 0 24 24"><path d="M6 3.5 18.5 12l-5.6 1.2L10.4 19Z"/></symbol>
+      <symbol id="pf-highlight" viewBox="0 0 24 24"><path d="M5 19.5h14"/><path d="M9 15.5 6.5 13l7-7a2 2 0 0 1 2.8 0l1.7 1.7a2 2 0 0 1 0 2.8L11 17.5Z"/></symbol>
+      <symbol id="pf-underline" viewBox="0 0 24 24"><path d="M7 4.5v6a5 5 0 0 0 10 0v-6"/><path d="M5.5 20h13"/></symbol>
+      <symbol id="pf-strikeout" viewBox="0 0 24 24"><path d="M7.5 6.5C8.5 4.9 10 4 12 4c2.6 0 4.2 1.4 4.5 3.6M16 17c-.6 1.8-2.2 2.8-4.3 2.8-2.4 0-4-1.2-4.4-3.2"/><path d="M4 12h16"/></symbol>
+      <symbol id="pf-draw" viewBox="0 0 24 24"><path d="M4.5 19.5 5.5 15l9-9a2.1 2.1 0 0 1 3 3l-9 9Z"/><path d="M13 6.5l4 4"/></symbol>
+      <symbol id="pf-text" viewBox="0 0 24 24"><path d="M5 6.5v-2h14v2M12 4.5v15M9 19.5h6"/></symbol>
+      <symbol id="pf-edit-text" viewBox="0 0 24 24"><path d="M3.5 5h9M3.5 11h7M3.5 17h5"/><path d="M12 20.5 13 17l6-6a1.8 1.8 0 0 1 2.5 2.5l-6 6Z"/></symbol>
+      <symbol id="pf-note" viewBox="0 0 24 24"><path d="M5 5.5h14v9L14.5 19H5Z"/><path d="M14.5 19v-4.5H19"/></symbol>
+      <symbol id="pf-sign" viewBox="0 0 24 24"><path d="M4.5 17.5c4 1 5-9 8-9 2 0 1.5 6 3.5 6 1.2 0 1.8-2 1.8-2"/><path d="M4.5 20.5h15"/></symbol>
+      <!-- Navigation -->
+      <symbol id="pf-print" viewBox="0 0 24 24"><path d="M7 9V4.5h10V9"/><rect x="4.5" y="9" width="15" height="6.5" rx="1.5"/><path d="M7 15.5h10V20H7Z"/></symbol>
+      <symbol id="pf-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+      <symbol id="pf-chevron-left" viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5"/></symbol>
+      <symbol id="pf-chevron-right" viewBox="0 0 24 24"><path d="M9.5 5.5 16 12l-6.5 6.5"/></symbol>
+      <symbol id="pf-chevron-up" viewBox="0 0 24 24"><path d="M5.5 14.5 12 8l6.5 6.5"/></symbol>
+      <symbol id="pf-chevron-down" viewBox="0 0 24 24"><path d="M5.5 9.5 12 16l6.5-6.5"/></symbol>
+      <symbol id="pf-fit" viewBox="0 0 24 24"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/></symbol>
+    </svg>
     <div id="app">
       <header id="topbar">
         <button
@@ -1711,9 +1920,7 @@
           aria-expanded="false"
           aria-controls="sidebar"
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path d="M4 6h16M4 12h16M4 18h16" stroke-linecap="round" />
-          </svg>
+          <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-menu"></use></svg>
         </button>
         <div class="brand">
           <img src="../assets/brand/puthiflow-mark.svg" alt="" />
@@ -1743,67 +1950,56 @@
             aria-expanded="false"
             aria-controls="update-panel"
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M20 12a8 8 0 1 1-2.34-5.66" stroke-linecap="round" />
-              <path d="M20 4v5h-5" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
+            <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-refresh"></use></svg>
             <span id="update-version">Updates</span>
             <span class="update-dot" id="update-dot" hidden aria-hidden="true"></span>
           </button>
           <div class="menu-anchor">
             <button class="btn-ghost" id="btn-pages" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="pages-menu">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path d="M7 3h7l4 4v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" />
-                <path d="M14 3v4h4M9 12h6M9 16h6" stroke-linecap="round" />
-              </svg>
+              <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-file"></use></svg>
               <span class="label">Pages</span>
             </button>
             <div class="menu" id="pages-menu" role="menu" aria-labelledby="btn-pages">
               <div class="menu-head">Combine &amp; organise</div>
               <button class="menu-item" id="menu-merge" type="button" role="menuitem" disabled>
-                <span class="mi-ico" aria-hidden="true">⧉</span>Combine PDFs
+                <svg class="mi-ico" aria-hidden="true" focusable="false"><use href="#pf-merge"></use></svg>Combine PDFs
                 <span class="kbd">Ctrl+M</span>
               </button>
               <button class="menu-item" id="menu-insert" type="button" role="menuitem" disabled>
-                <span class="mi-ico" aria-hidden="true">＋</span>Insert pages…
+                <svg class="mi-ico" aria-hidden="true" focusable="false"><use href="#pf-plus"></use></svg>Insert pages…
               </button>
               <button class="menu-item" id="menu-replace" type="button" role="menuitem" disabled>
-                <span class="mi-ico" aria-hidden="true">⇄</span>Replace current page…
+                <svg class="mi-ico" aria-hidden="true" focusable="false"><use href="#pf-swap"></use></svg>Replace current page…
               </button>
               <button class="menu-item" id="menu-delete" type="button" role="menuitem" disabled>
-                <span class="mi-ico" aria-hidden="true">🗑</span>Delete current page
+                <svg class="mi-ico" aria-hidden="true" focusable="false"><use href="#pf-trash"></use></svg>Delete current page
               </button>
               <button class="menu-item" id="menu-rotate" type="button" role="menuitem" disabled>
-                <span class="mi-ico" aria-hidden="true">⟳</span>Rotate current page 90°
+                <svg class="mi-ico" aria-hidden="true" focusable="false"><use href="#pf-rotate"></use></svg>Rotate current page 90°
               </button>
               <div class="menu-sep"></div>
               <div class="menu-head">Export &amp; images</div>
               <button class="menu-item" id="menu-export-image" type="button" role="menuitem" disabled>
-                <span class="mi-ico" aria-hidden="true">🖼</span>Export current page as PNG
+                <svg class="mi-ico" aria-hidden="true" focusable="false"><use href="#pf-export"></use></svg>Export current page as PNG
               </button>
               <button class="menu-item" id="menu-export-all" type="button" role="menuitem" disabled>
-                <span class="mi-ico" aria-hidden="true">🗂</span>Export all pages as PNG…
+                <svg class="mi-ico" aria-hidden="true" focusable="false"><use href="#pf-export-all"></use></svg>Export all pages as PNG…
               </button>
               <button class="menu-item" id="menu-add-image" type="button" role="menuitem" disabled>
-                <span class="mi-ico" aria-hidden="true">📌</span>Add image to page…
+                <svg class="mi-ico" aria-hidden="true" focusable="false"><use href="#pf-pin"></use></svg>Add image to page…
               </button>
               <button class="menu-item" id="menu-images-to-pdf" type="button" role="menuitem">
-                <span class="mi-ico" aria-hidden="true">📄</span>Images to PDF…
+                <svg class="mi-ico" aria-hidden="true" focusable="false"><use href="#pf-image-pdf"></use></svg>Images to PDF…
                 <span class="kbd">Ctrl+I</span>
               </button>
             </div>
           </div>
           <button class="btn-primary" id="btn-open" type="button">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M4 18V6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z" />
-            </svg>
+            <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-folder"></use></svg>
             <span class="label">Open</span>
           </button>
           <button class="btn-primary" id="btn-save" type="button" disabled>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M5 4h11l3 3v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z" />
-              <path d="M8 4v6h8V4M8 20v-6h8v6" stroke-linecap="round" />
-            </svg>
+            <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-save"></use></svg>
             <span class="label">Save PDF</span>
           </button>
         </div>
@@ -1814,35 +2010,35 @@
           <div id="sidebar-header">Documents</div>
           <div class="sidebar-list">
             <button class="sidebar-item active" id="nav-open" type="button">
-              <span class="si-ico" aria-hidden="true">📂</span>Open PDF
+              <svg class="si-ico" aria-hidden="true" focusable="false"><use href="#pf-folder"></use></svg><span class="si-label">Open PDF</span>
             </button>
             <button class="sidebar-item" id="nav-sample" type="button">
-              <span class="si-ico" aria-hidden="true">📄</span>Open sample PDF
+              <svg class="si-ico" aria-hidden="true" focusable="false"><use href="#pf-file"></use></svg><span class="si-label">Open sample PDF</span>
             </button>
           </div>
           <div class="sidebar-group">Pages &amp; images</div>
           <div class="sidebar-list">
             <button class="sidebar-item" id="side-merge" type="button" disabled>
-              <span class="si-ico" aria-hidden="true">⧉</span>Combine PDFs
+              <svg class="si-ico" aria-hidden="true" focusable="false"><use href="#pf-merge"></use></svg><span class="si-label">Combine PDFs</span>
             </button>
             <button class="sidebar-item" id="side-insert" type="button" disabled>
-              <span class="si-ico" aria-hidden="true">＋</span>Insert pages
+              <svg class="si-ico" aria-hidden="true" focusable="false"><use href="#pf-plus"></use></svg><span class="si-label">Insert pages</span>
             </button>
             <button class="sidebar-item" id="side-replace" type="button" disabled>
-              <span class="si-ico" aria-hidden="true">⇄</span>Replace page
+              <svg class="si-ico" aria-hidden="true" focusable="false"><use href="#pf-swap"></use></svg><span class="si-label">Replace page</span>
             </button>
             <button class="sidebar-item" id="side-delete" type="button" disabled>
-              <span class="si-ico" aria-hidden="true">🗑</span>Delete page
+              <svg class="si-ico" aria-hidden="true" focusable="false"><use href="#pf-trash"></use></svg><span class="si-label">Delete page</span>
             </button>
             <button class="sidebar-item" id="side-export" type="button" disabled>
-              <span class="si-ico" aria-hidden="true">🖼</span>Export as PNG
+              <svg class="si-ico" aria-hidden="true" focusable="false"><use href="#pf-export"></use></svg><span class="si-label">Export as PNG</span>
             </button>
             <button class="sidebar-item" id="side-image" type="button" disabled>
-              <span class="si-ico" aria-hidden="true">📌</span>Add image
+              <svg class="si-ico" aria-hidden="true" focusable="false"><use href="#pf-pin"></use></svg><span class="si-label">Add image</span>
             </button>
-            <div class="sidebar-head" style="font-size: 11px; color: #6b7f95; padding: 10px 12px 4px; letter-spacing: 0.06em; text-transform: uppercase">Images</div>
+            <div class="sidebar-group">Images</div>
             <button class="sidebar-item" id="side-images" type="button">
-              <span class="si-ico" aria-hidden="true">🖼</span>Images to PDF
+              <svg class="si-ico" aria-hidden="true" focusable="false"><use href="#pf-image-pdf"></use></svg><span class="si-label">Images to PDF</span>
             </button>
           </div>
           <div class="sidebar-group">Windows</div>
@@ -1854,11 +2050,11 @@
               aria-pressed="false"
               title="Add PuthiFlow to the right-click menu in File Explorer"
             >
-              <span class="si-ico" aria-hidden="true">🖱</span><span id="side-shell-label">Right-click menu: off</span>
+              <svg class="si-ico" aria-hidden="true" focusable="false"><use href="#pf-pointer"></use></svg><span class="si-label" id="side-shell-label">Right-click menu: off</span>
             </button>
           </div>
           <div class="sidebar-footer">
-            <strong style="color: #23415f">PuthiFlow</strong><br />
+            <strong class="sidebar-brand">PuthiFlow</strong><br />
             Secure local PDF viewer &amp; editor.<br />
             Forms, text, draw, highlight, signature, search.<br />
             Unicode/Bangla font support.
@@ -1870,25 +2066,25 @@
           <div id="toolbar" role="toolbar" aria-label="PDF tools">
             <div class="tool-group" role="group" aria-label="Page navigation">
               <button class="tool-btn" id="btn-prev" type="button" aria-label="Previous page" title="Previous page (←)" disabled>
-                <span class="ico" aria-hidden="true">◀</span>
+                <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-chevron-left"></use></svg>
               </button>
               <input class="zoom-label" id="page-input" type="number" min="1" value="0" title="Go to page" aria-label="Go to page" disabled />
               <span class="zoom-label" id="page-indicator" aria-live="polite">0 / 0</span>
               <button class="tool-btn" id="btn-next" type="button" aria-label="Next page" title="Next page (→)" disabled>
-                <span class="ico" aria-hidden="true">▶</span>
+                <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-chevron-right"></use></svg>
               </button>
             </div>
 
             <div class="tool-group" role="group" aria-label="Zoom">
               <button class="tool-btn" id="btn-zoom-out" type="button" aria-label="Zoom out" title="Zoom out (Ctrl+-)" disabled>
-                <span class="ico" aria-hidden="true">−</span>
+                <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-minus"></use></svg>
               </button>
               <span class="zoom-label" id="zoom-label">100%</span>
               <button class="tool-btn" id="btn-zoom-in" type="button" aria-label="Zoom in" title="Zoom in (Ctrl++)" disabled>
-                <span class="ico" aria-hidden="true">+</span>
+                <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-plus"></use></svg>
               </button>
               <button class="tool-btn" id="btn-fit" type="button" title="Fit page width (Ctrl+0)" disabled>
-                <span class="ico" aria-hidden="true">⤢</span><span class="label">Fit</span>
+                <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-fit"></use></svg><span class="label">Fit</span>
               </button>
             </div>
 
@@ -1897,18 +2093,18 @@
             <div class="tool-group" role="group" aria-label="Search">
               <div id="search-box">
                 <input id="search-input" type="text" placeholder="Search text…" aria-label="Search text" disabled />
-                <button class="tool-btn" id="btn-search-prev" type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled>↑</button>
-                <button class="tool-btn" id="btn-search-next" type="button" aria-label="Next match" title="Next match (Enter)" disabled>↓</button>
+                <button class="tool-btn" id="btn-search-prev" type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled><svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-chevron-up"></use></svg></button>
+                <button class="tool-btn" id="btn-search-next" type="button" aria-label="Next match" title="Next match (Enter)" disabled><svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-chevron-down"></use></svg></button>
                 <span id="search-count" aria-live="polite"></span>
               </div>
             </div>
 
             <div class="tool-group" role="group" aria-label="Document">
               <button class="tool-btn" id="btn-print" type="button" title="Print (Ctrl+P)" disabled>
-                <span class="ico" aria-hidden="true">⎙</span><span class="label">Print</span>
+                <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-print"></use></svg><span class="label">Print</span>
               </button>
               <button class="tool-btn" id="btn-close-doc" type="button" title="Close document" disabled>
-                <span class="ico" aria-hidden="true">✕</span><span class="label">Close</span>
+                <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-close"></use></svg><span class="label">Close</span>
               </button>
             </div>
 
@@ -1916,7 +2112,7 @@
           </div>
 
           <div id="viewer-host">
-            <div id="viewerContainer" style="position: absolute;">
+            <div id="viewerContainer">
               <div id="viewer" class="pdfViewer"></div>
             </div>
             <div id="loading" aria-live="polite">
@@ -1930,8 +2126,16 @@
             </div>
             <div class="empty-state" id="empty-state">
               <div class="empty-card">
-                <div class="empty-icon">📄</div>
+                <img
+                  class="empty-logo"
+                  src="../assets/brand/puthiflow-logo-animated.svg"
+                  alt="PuthiFlow — Your Documents. Your Flow."
+                  width="320"
+                  height="86"
+                  decoding="async"
+                />
                 <h2>Open a PDF or an image</h2>
+                <p class="empty-tagline" lang="bn">আপনার নথি। আপনার গতি।</p>
                 <p>
                   View, fill forms, add text notes, draw, highlight, sign, search, combine files,
                   organise pages, add images and save everything locally. PNG, JPG, WebP, GIF, BMP
@@ -1961,26 +2165,26 @@
               <span class="editor-sidebar-title">Editor tools</span>
               <span class="editor-sidebar-badge">EDITOR</span>
             </div>
-            <span class="editor-sidebar-sub">???????? ????, annotate ????, ??????/??? ??? ????</span>
+            <span class="editor-sidebar-sub" lang="bn">টেক্সট যোগ করুন, অ্যানোটেট করুন, সিল বা ছবি বসান</span>
           </div>
 
           <div class="editor-sidebar-section">
             <div class="editor-sidebar-group">Select / annotate</div>
             <div class="editor-tool-grid" id="group-editor-tools" role="group" aria-label="Editing tools">
               <button class="tool-btn active" id="tool-select" type="button" disabled title="Select and move">
-                <span class="ico" aria-hidden="true">?</span><span class="label">Select</span>
+                <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-select"></use></svg><span class="label">Select</span>
               </button>
               <button class="tool-btn" id="tool-highlight" type="button" disabled title="Highlight text">
-                <span class="ico" aria-hidden="true">??</span><span class="label">Highlight</span>
+                <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-highlight"></use></svg><span class="label">Highlight</span>
               </button>
               <button class="tool-btn" id="tool-underline" type="button" disabled title="Underline text">
-                <span class="ico" aria-hidden="true">U?</span><span class="label">Underline</span>
+                <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-underline"></use></svg><span class="label">Underline</span>
               </button>
               <button class="tool-btn" id="tool-strikeout" type="button" disabled title="Strike out text">
-                <span class="ico" aria-hidden="true">S?</span><span class="label">Strike</span>
+                <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-strikeout"></use></svg><span class="label">Strike</span>
               </button>
               <button class="tool-btn" id="tool-draw" type="button" disabled title="Draw freehand">
-                <span class="ico" aria-hidden="true">?</span><span class="label">Draw</span>
+                <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-draw"></use></svg><span class="label">Draw</span>
               </button>
             </div>
           </div>
@@ -1989,16 +2193,16 @@
             <div class="editor-sidebar-group">Text / notes</div>
             <div class="editor-tool-grid" role="group" aria-label="Text tools">
               <button class="tool-btn" id="tool-text" type="button" disabled title="Add text (Unicode/Bangla)">
-                <span class="ico" aria-hidden="true">T</span><span class="label">Text</span>
+                <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-text"></use></svg><span class="label">Text</span>
               </button>
               <button class="tool-btn" id="tool-edittext" type="button" disabled title="Detect and replace existing text">
-                <span class="ico" aria-hidden="true">✎</span><span class="label">Edit text</span>
+                <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-edit-text"></use></svg><span class="label">Edit text</span>
               </button>
               <button class="tool-btn" id="tool-freetext" type="button" disabled title="Add sticky note">
-                <span class="ico" aria-hidden="true">??</span><span class="label">Note</span>
+                <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-note"></use></svg><span class="label">Note</span>
               </button>
               <button class="tool-btn" id="tool-sign" type="button" disabled title="Draw a signature">
-                <span class="ico" aria-hidden="true">?</span><span class="label">Sign</span>
+                <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-sign"></use></svg><span class="label">Sign</span>
               </button>
             </div>
           </div>
@@ -2007,7 +2211,7 @@
             <div class="editor-sidebar-group">Insert</div>
             <div class="editor-tool-grid" role="group" aria-label="Insert tools">
               <button class="tool-btn" id="tool-image" type="button" disabled title="Add image to page">
-                <span class="ico" aria-hidden="true">??</span><span class="label">Image</span>
+                <svg class="ico" aria-hidden="true" focusable="false"><use href="#pf-image"></use></svg><span class="label">Image</span>
               </button>
             </div>
           </div>
@@ -2071,7 +2275,7 @@
           <div class="editor-sidebar-section editor-sidebar-status">
             <div class="editor-sidebar-group">Active tool</div>
             <div id="editor-active-tool" class="editor-active-tool">Select</div>
-            <div class="editor-sidebar-kbd">Ctrl+E View/Editor ? Ctrl+S Save</div>
+            <div class="editor-sidebar-kbd">Ctrl+E View/Editor · Ctrl+S Save</div>
           </div>
         </aside>
       </div>

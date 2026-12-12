@@ -4,7 +4,7 @@
 
 A secure, lightweight Electron PDF reader application with modern Bengali-inspired branding.
 
-![PuthiFlow Banner](assets/brand/puthiflow-logo.svg)
+![PuthiFlow banner](assets/brand/puthiflow-banner.svg)
 
 ---
 
@@ -30,6 +30,22 @@ PuthiFlow is a desktop PDF viewer built with Electron, React, and pdfjs-dist. It
 | 🖨️ **Print** | Print PDF documents |
 | 🎨 **Modern UI** | Navy/Blue/Orange brand palette, sidebar navigation |
 | 🪟 **Windows Installer** | NSIS installer with desktop & start menu shortcuts |
+
+---
+
+## 🎨 Brand assets
+
+| Asset | File | Used for |
+|-------|------|----------|
+| Banner | `assets/brand/puthiflow-banner.svg` | README hero, release notes, store listing |
+| Animated logo | `assets/brand/puthiflow-logo-animated.svg` | empty state, launch and help screens |
+| Wordmark (light) | `assets/brand/puthiflow-logo.svg` | light surfaces |
+| Wordmark (dark) | `assets/brand/puthiflow-logo-dark.svg` | dark surfaces |
+| App mark | `assets/brand/puthiflow-mark.svg` | square placements, favicon |
+| Windows icon | `assets/brand/puthiflow.ico` | app, installer, shortcuts |
+| UI icons | `#pf-icon-sprite` in `src/index.html` | toolbar, sidebar, menus, editor tools |
+
+<p align="center"><img src="assets/brand/puthiflow-logo-animated.svg" alt="PuthiFlow animated logo" width="440" /></p>
 
 ---
 
