@@ -13,7 +13,8 @@
     "make": "electron-packager . PuthiFlow --platform=win32 --arch=x64 --icon=assets/brand/puthiflow.ico --out=dist --overwrite --prune",
     "dist": "electron-builder --win --x64 --publish never",
     "lint": "eslint .",
-    "test": "jest"
+    "test": "jest",
+    "verify:ocr": "node scripts/ocr-text-layer-check.mjs"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
