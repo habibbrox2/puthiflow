@@ -8,9 +8,29 @@
 // pdf-lib writes no ToUnicode map for embedded fonts, so a reader would see raw
 // glyph ids instead of Bengali. `buildToUnicodeCMap` builds one from fontkit's
 // glyph table, which is what makes the layer searchable after saving.
+//
+// pdf-lib shapes text with fontkit. Bengali shaping moves a vowel sign in front
+// of its consonant (লেখা leaves the page as েলখা), so a reader copied the
+// visible order and text search missed words like লেখা. Invisible text needs no
+// layout, so Bengali runs are written glyph by glyph in writing order instead.
+// Search and copy then return the word as it is written.
 
 const fs = require("fs");
-const { PDFDocument, PDFName, PDFRawStream, StandardFonts, rgb } = require("pdf-lib");
+const {
+  PDFDocument,
+  PDFName,
+  PDFRawStream,
+  PDFHexString,
+  StandardFonts,
+  TextRenderingMode,
+  beginText,
+  endText,
+  moveText,
+  rgb,
+  setFontAndSize,
+  setTextRenderingMode,
+  showText,
+} = require("pdf-lib");
 const fontkit = require("fontkit");
 
 const MAX_RUNS = 20000;
@@ -39,11 +59,46 @@ function keepRunText(text, ranges) {
 
 const hex4 = (value) => value.toString(16).toUpperCase().padStart(4, "0");
 
+/**
+ * Turns text into glyph ids in writing order, without fontkit's shaping.
+ *
+ * @param {object} fontkitFont - opened fontkit font
+ * @returns {(text: string) => {hex: string, advance: number}} encoder; `hex` is
+ *   the glyph id string for a text-showing operator, `advance` the width in
+ *   font units.
+ */
+function makeGlyphEncoder(fontkitFont) {
+  const space = fontkitFont.glyphForCodePoint(0x20);
+  const cache = new Map();
+  return function encode(text) {
+    let hex = "";
+    let advance = 0;
+    for (const char of text) {
+      const codePoint = char.codePointAt(0);
+      let glyph = cache.get(codePoint);
+      if (glyph === undefined) {
+        glyph = fontkitFont.glyphForCodePoint(codePoint) || space;
+        cache.set(codePoint, glyph);
+      }
+      if (!glyph || !glyph.id) glyph = space;
+      hex += hex4(glyph.id);
+      advance += glyph ? glyph.advanceWidth : 0;
+    }
+    return { hex, advance };
+  };
+}
+
 function buildToUnicodeCMap(fontkitFont, texts) {
+  const space = fontkitFont.glyphForCodePoint(0x20);
   const glyphs = new Map();
   for (const text of texts) {
-    for (const glyph of fontkitFont.layout(text).glyphs) {
-      if (glyph.codePoints && glyph.codePoints.length) glyphs.set(glyph.id, glyph.codePoints);
+    for (const char of text) {
+      const codePoint = char.codePointAt(0);
+      // A character the font lacks falls back to the space glyph, so the space
+      // entry must stay; otherwise a reader shows a control code between words.
+      const glyph = fontkitFont.glyphForCodePoint(codePoint) || space;
+      if (!glyph || !glyph.id) continue;
+      glyphs.set(glyph.id, [codePoint]);
     }
   }
   if (!glyphs.size) return null;
@@ -128,10 +183,43 @@ async function addOcrTextLayer(bytes, runs, { fontPath }) {
   const latinFont = await doc.embedFont(StandardFonts.Helvetica);
   const fontBytes = bengaliTexts.length ? fs.readFileSync(fontPath) : null;
   const bengaliFont = fontBytes ? await doc.embedFont(fontBytes, { subset: false }) : null;
+  if (bengaliFont) await bengaliFont.embed();
+
+  const openFont = fontBytes ? fontkit.create(fontBytes) : null;
+  const encodeBengali = openFont ? makeGlyphEncoder(openFont) : null;
+  const fontKeys = new Map();
 
   for (const placement of placements) {
-    const font = placement.bengali ? bengaliFont : latinFont;
-    let size = placement.size === null ? 12 : Math.min(Math.max(placement.size, 4), 200);
+    const page = doc.getPage(placement.page);
+    const referenceSize =
+      placement.size === null ? 12 : Math.min(Math.max(placement.size, 4), 200);
+
+    if (placement.bengali && encodeBengali) {
+      // Writing order, not visual order: this is what makes the word searchable.
+      const encoded = encodeBengali(placement.text);
+      let size = referenceSize;
+      if (placement.width !== null && placement.width > 0 && encoded.advance > 0) {
+        const fitted = (placement.width * openFont.unitsPerEm) / encoded.advance;
+        size = Math.min(Math.max(fitted, 4), 200);
+      }
+      let fontKey = fontKeys.get(placement.page);
+      if (!fontKey) {
+        fontKey = page.node.newFontDictionary(bengaliFont.name, bengaliFont.ref);
+        fontKeys.set(placement.page, fontKey);
+      }
+      page.pushOperators(
+        beginText(),
+        setFontAndSize(fontKey, size),
+        setTextRenderingMode(TextRenderingMode.Invisible),
+        moveText(placement.x, placement.y),
+        showText(PDFHexString.of(encoded.hex)),
+        endText()
+      );
+      continue;
+    }
+
+    const font = latinFont;
+    let size = referenceSize;
     if (placement.width !== null && placement.width > 0) {
       const atReference = font.widthOfTextAtSize(placement.text, 100);
       if (atReference > 0) {
@@ -139,7 +227,7 @@ async function addOcrTextLayer(bytes, runs, { fontPath }) {
       }
     }
     try {
-      doc.getPage(placement.page).drawText(placement.text, {
+      page.drawText(placement.text, {
         x: placement.x,
         y: placement.y,
         size,
@@ -153,9 +241,8 @@ async function addOcrTextLayer(bytes, runs, { fontPath }) {
   }
 
   if (bengaliFont) {
-    await bengaliFont.embed();
     const fontDict = doc.context.lookup(bengaliFont.ref);
-    const cmap = buildToUnicodeCMap(fontkit.create(fontBytes), bengaliTexts);
+    const cmap = buildToUnicodeCMap(openFont, bengaliTexts);
     if (fontDict && cmap) {
       const dict = doc.context.obj({});
       dict.set(PDFName.of("Length"), doc.context.obj(cmap.length));
@@ -167,4 +254,4 @@ async function addOcrTextLayer(bytes, runs, { fontPath }) {
   return doc.save();
 }
 
-module.exports = { addOcrTextLayer, MAX_RUNS };
+module.exports = { addOcrTextLayer, buildToUnicodeCMap, makeGlyphEncoder, MAX_RUNS };

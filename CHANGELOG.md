@@ -33,9 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Bengali text layer** — the invisible text that makes an OCR'd page
   searchable is now built in the main process (`src/ocr-text-layer.js`) with
   the bundled `NotoSansBengali-Regular.ttf`, and carries a ToUnicode map so a
-  reader extracts real Bengali instead of glyph ids. Bengali is laid out in
-  visual order, so a word whose letters are reordered on the page (for example
-  a vowel sign that moves before its consonant) may not match a text search.
+  reader extracts real Bengali instead of glyph ids. The layer is written in
+  writing order, so a text search finds words like লেখা, where a vowel sign
+  sits before its consonant on the page.
 
 ### Changed
 - **CSS cleanup** — the responsive rules are one ladder that reads widest to
@@ -47,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **CI lint gate** — `src/main.js` no longer carries renderer-only code that
   broke `npm run lint` and failed the workflow.
+- **Bengali OCR words are searchable** — the text layer no longer stores the
+  shaped glyph order, so a reader extracted লেখা as েলখা and search missed it.
+  Bengali runs are now written character by character in writing order; the
+  text stays invisible, so the page looks the same.
 - **OCR no longer double-layers text** — pages that already have selectable
   text are skipped, so search hits are not counted twice.
 - `setKeywords` now receives an array, as pdf-lib requires.
