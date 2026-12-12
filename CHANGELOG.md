@@ -10,12 +10,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Brand assets** — `puthiflow-banner.svg` (1600 × 480 banner) and
+  `puthiflow-logo-animated.svg` (glow, light sweep and floating pages). The
+  empty state now shows the animated logo with the Bengali tagline.
+- **One UI icon set** — a 33-symbol sprite (`#pf-icon-sprite`) in
+  `src/index.html` replaces every emoji, every broken glyph and the last inline
+  SVG paths in the top bar, toolbar, sidebar, page menu and editor tools.
+- **Windows layout pass** — `--z-*` stacking tokens, surface and line tokens
+  that were referenced but never declared, wider desktop breakpoints, 12px
+  Windows scrollbars, ellipsis on long labels, taller menus that scroll inside
+  the window, and a 900 × 640 window floor the layout respects.
 - **OCR text layer (M6)** — Forms → OCR rasterises each page in the viewer,
   recognises the text with tesseract.js in the main process
   (`puthiflow:run-ocr`), and lays it back over the pages as invisible text, so
   scanned PDFs become searchable and selectable without changing how they look.
 - **Document properties (M7)** — read and write Title, Author, Subject and
   Keywords through `puthiflow:get-metadata` / `puthiflow:set-metadata`.
+
+### Changed
+- **CSS cleanup** — the responsive rules are one ladder that reads widest to
+  narrowest, three separate `980px` blocks are now one, and duplicate or dead
+  declarations are gone (unused toolbar scrollbar rules, a second `:root`,
+  icon sizing that the sprite classes already set). Each selector is declared
+  once at base level; only breakpoints override it.
 
 ### Fixed
 - **CI lint gate** — `src/main.js` no longer carries renderer-only code that
