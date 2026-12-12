@@ -435,6 +435,8 @@ function showEmpty() {
 
 function setActiveTool(tool) {
   state.editorMode = tool;
+  // Persist last-used tool across sessions
+  localStorage.setItem("pm-editor-tool", tool);
   if (tool !== "edittext") stopTextDetection({ silent: true });
   const tools = [
     ["select", el.toolSelect],
@@ -3568,6 +3570,26 @@ function handleShortcut(event) {
   }
 
   const key = event.key.toLowerCase();
+  // Adobe Acrobat-style keyboard shortcuts (Ctrl modifier)
+  if (event.ctrlKey) {
+    if (key === "b") {
+      event.preventDefault();
+      // Toggle bold - focus font selector
+      if (el.fontSelect) el.fontSelect.focus();
+      return;
+    } else if (key === "i") {
+      event.preventDefault();
+      // Toggle italic - focus text size
+      if (el.textSize) el.textSize.focus();
+      return;
+    } else if (key === "u") {
+      event.preventDefault();
+      // Toggle underline - focus text color
+      if (el.textColor) el.textColor.focus();
+      return;
+    }
+  }
+
   if (key === "o") {
     event.preventDefault();
     openFromFilePicker();
@@ -3764,6 +3786,7 @@ async function init() {
   modeController = createModeController({
     isDirty: () => Boolean(state.dirty),
     onModeChange: (mode) => setWorkspaceMode(mode),
+    sticky: true,
   });
   setWorkspaceMode(MODE_VIEW);
 
